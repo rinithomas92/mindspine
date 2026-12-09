@@ -1,4 +1,8 @@
 "use client";
+import DatePicker from "./date-picker";
+import {useEffect as useValidationEffect} from 'react';
+import {useFieldValidation} from './use-field-validation';
+import type {FieldErrors} from '@/lib/field-errors';
 import {useMemo, useState, useEffect} from 'react';
 import {Search, ChevronRight, ExternalLink, FileText, ClipboardList, CalendarDays, CreditCard, Paperclip} from 'lucide-react';
 import type {AppData, User, Appointment, ClinicalNote} from '@/lib/types';
@@ -21,8 +25,10 @@ type TimelineItem = {
  recordId?: string;
 };
 
-export default function PhysioWorkflow({data, pending, onSave, onDeleteRecord, onEvaluation, onHistory, onBook, onBilling}: {data: AppData; pending: boolean; onSave: (payload: unknown) => Promise<boolean>; onDeleteRecord: (id: string) => void; onEvaluation: () => void; onHistory: (patient: User) => void; onBook: () => void; onBilling: () => void}) {
+export default function PhysioWorkflow({data, pending, fieldErrors, onSave, onDeleteRecord, onEvaluation, onHistory, onBook, onBilling}: {data: AppData; pending: boolean; fieldErrors?: FieldErrors; onSave: (payload: unknown) => Promise<boolean>; onDeleteRecord: (id: string) => void; onEvaluation: () => void; onHistory: (patient: User) => void; onBook: () => void; onBilling: () => void}) {
  const patientView = data.user.role === 'patient';
+ const validation = useFieldValidation();
+ useValidationEffect(()=>{if(fieldErrors) validation.show(fieldErrors);},[fieldErrors]);
  const [patientId, setPatientId] = useState(patientView ? data.user.id : '');
  useEffect(() => {
   if (patientView) return;
@@ -168,46 +174,46 @@ export default function PhysioWorkflow({data, pending, onSave, onDeleteRecord, o
    <summary><span>Record the next step</span><span className="clinical-accordion-chevron">›</span></summary>
    <div className="clinical-accordion-body">
     <p className="journey-section-note">Each save adds a dated record. Earlier plans and progress remain available.</p>
-    <form key={patientId} onSubmit={async e => { e.preventDefault(); const form = e.currentTarget; const f = new FormData(form); const ok = await onSave({ ...Object.fromEntries(f), assessmentId, kind, published: f.get('published') === 'on' }); if (ok) form.reset(); }}>
+    <form ref={validation.form} noValidate key={patientId} onSubmit={async e => { e.preventDefault(); const errors=validation.nativeErrors();if(Object.keys(errors).length){validation.show(errors);return;} validation.show({}); const form = e.currentTarget; const f = new FormData(form); const ok = await onSave({ ...Object.fromEntries(f), assessmentId, kind, published: f.get('published') === 'on' }); if (ok) form.reset(); }}>
      <fieldset disabled={pending} className="journey-record-fieldset">
       <div className="journey-record-top">
        <label><span className="field-label-text">Record type</span><select value={kind} onChange={e => setKind(e.target.value as PhysioInput['kind'])}><option value="plan">Rehabilitation plan</option><option value="session">Session progress</option><option value="discharge">Discharge summary</option></select></label>
-       <label><span className="field-label-text">Related evaluation</span><select required value={assessmentId} onChange={e => setAssessmentId(e.target.value)}><option value="">Choose an evaluation</option>{evaluations.map(n => <option key={n.id} value={n.id}>{formTitle(readAssessment(n.assessment_json)?.type)} · {date(n.created_at)} · {n.diagnosis}</option>)}</select></label>
-       <label><span className="field-label-text">Record date</span><input name="date" type="date" defaultValue={new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10)} required /></label>
+       <label><span className="field-label-text">Related evaluation</span><select {...validation.props("assessmentId")} name="assessmentId" required value={assessmentId} onChange={e => setAssessmentId(e.target.value)}><option value="">Choose an evaluation</option>{evaluations.map(n => <option key={n.id} value={n.id}>{formTitle(readAssessment(n.assessment_json)?.type)} · {date(n.created_at)} · {n.diagnosis}</option>)}</select>{validation.error("assessmentId")}</label>
+       <label><span className="field-label-text">Record date</span><DatePicker {...validation.props("date")} name="date"  defaultValue={new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10)} required />{validation.error("date")}</label>
       </div>
 
       {kind === 'plan' ? <>
        <div className="journey-record-pair">
-        <label><span className="field-label-text">Goals</span><textarea name="goals" rows={3} required maxLength={5000} placeholder="e.g. Improve mobility, reduce pain..." /></label>
-        <label><span className="field-label-text">Interventions</span><textarea name="interventions" rows={3} required maxLength={5000} placeholder="e.g. Manual therapy, exercises..." /></label>
+        <label><span className="field-label-text">Goals</span><textarea {...validation.props("goals")} name="goals" rows={3} required maxLength={5000} placeholder="e.g. Improve mobility, reduce pain..." />{validation.error("goals")}</label>
+        <label><span className="field-label-text">Interventions</span><textarea {...validation.props("interventions")} name="interventions" rows={3} required maxLength={5000} placeholder="e.g. Manual therapy, exercises..." />{validation.error("interventions")}</label>
        </div>
        <div className="journey-record-pair">
-        <label><span className="field-label-text">Home exercises</span><textarea name="exercises" rows={3} maxLength={5000} placeholder="e.g. 3 sets of 10..." /></label>
-        <label><span className="field-label-text">Frequency and duration</span><input name="frequency" required maxLength={200} placeholder="e.g. 3 times a week for 4 weeks" /></label>
+        <label><span className="field-label-text">Home exercises</span><textarea {...validation.props("exercises")} name="exercises" rows={3} maxLength={5000} placeholder="e.g. 3 sets of 10..." />{validation.error("exercises")}</label>
+        <label><span className="field-label-text">Frequency and duration</span><input {...validation.props("frequency")} name="frequency" required maxLength={200} placeholder="e.g. 3 times a week for 4 weeks" />{validation.error("frequency")}</label>
        </div>
        <div className="journey-record-pair">
-        <label><span className="field-label-text">Precautions</span><textarea name="precautions" rows={3} maxLength={5000} placeholder="e.g. Avoid high impact activities..." /></label>
-        <label><span className="field-label-text">Milestones and outcome measures</span><textarea name="milestones" rows={3} maxLength={5000} placeholder="e.g. Pain scale, range of motion..." /></label>
+        <label><span className="field-label-text">Precautions</span><textarea {...validation.props("precautions")} name="precautions" rows={3} maxLength={5000} placeholder="e.g. Avoid high impact activities..." />{validation.error("precautions")}</label>
+        <label><span className="field-label-text">Milestones and outcome measures</span><textarea {...validation.props("milestones")} name="milestones" rows={3} maxLength={5000} placeholder="e.g. Pain scale, range of motion..." />{validation.error("milestones")}</label>
        </div>
       </> : <>
        <div className="journey-record-pair">
-        <label><span className="field-label-text">{kind === 'session' ? 'Treatment delivered' : 'Treatment summary'}</span><textarea name="interventions" rows={3} maxLength={5000} /></label>
-        <label><span className="field-label-text">{kind === 'session' ? 'Patient response' : 'Discharge outcome'}</span><textarea name="response" rows={3} required maxLength={5000} /></label>
+        <label><span className="field-label-text">{kind === 'session' ? 'Treatment delivered' : 'Treatment summary'}</span><textarea {...validation.props("interventions")} name="interventions" rows={3} maxLength={5000} />{validation.error("interventions")}</label>
+        <label><span className="field-label-text">{kind === 'session' ? 'Patient response' : 'Discharge outcome'}</span><textarea {...validation.props("response")} name="response" rows={3} required maxLength={5000} />{validation.error("response")}</label>
        </div>
        <div className="journey-record-pair">
-        <label><span className="field-label-text">Pain score (0-10)</span><input name="pain" type="number" min="0" max="10" step="0.1" /></label>
-        <label><span className="field-label-text">Functional progress</span><textarea name="function" rows={3} maxLength={5000} /></label>
+        <label><span className="field-label-text">Pain score (0-10)</span><input {...validation.props("pain")} name="pain" type="number" min="0" max="10" step="0.1" />{validation.error("pain")}</label>
+        <label><span className="field-label-text">Functional progress</span><textarea {...validation.props("function")} name="function" rows={3} maxLength={5000} />{validation.error("function")}</label>
        </div>
        <div className="journey-record-pair">
-        <label><span className="field-label-text">Milestones and outcome measures</span><textarea name="milestones" rows={3} maxLength={5000} /></label>
-        <label><span className="field-label-text">Review / follow-up date</span><input name="reviewDate" type="date" /></label>
+        <label><span className="field-label-text">Milestones and outcome measures</span><textarea {...validation.props("milestones")} name="milestones" rows={3} maxLength={5000} />{validation.error("milestones")}</label>
+        <label><span className="field-label-text">Review / follow-up date</span><DatePicker {...validation.props("reviewDate")} name="reviewDate"  />{validation.error("reviewDate")}</label>
        </div>
       </>}
 
       {kind === 'plan' ? <div className="journey-record-pair">
-       <label><span className="field-label-text">Next actions</span><textarea name="nextActions" rows={3} maxLength={5000} placeholder="e.g. Review in 2 weeks" /></label>
-       <label><span className="field-label-text">Review / follow-up date</span><input name="reviewDate" type="date" /></label>
-      </div> : <label className="journey-review-date"><span className="field-label-text">{kind === 'discharge' ? 'Discharge advice and next actions' : 'Next actions'}</span><textarea name="nextActions" rows={3} required maxLength={5000} /></label>}
+       <label><span className="field-label-text">Next actions</span><textarea {...validation.props("nextActions")} name="nextActions" rows={3} maxLength={5000} placeholder="e.g. Review in 2 weeks" />{validation.error("nextActions")}</label>
+       <label><span className="field-label-text">Review / follow-up date</span><DatePicker {...validation.props("reviewDate")} name="reviewDate"  />{validation.error("reviewDate")}</label>
+      </div> : <label className="journey-review-date"><span className="field-label-text">{kind === 'discharge' ? 'Discharge advice and next actions' : 'Next actions'}</span><textarea {...validation.props("nextActions")} name="nextActions" rows={3} required maxLength={5000} />{validation.error("nextActions")}</label>}
 
       <label className="checkbox-label"><input name="published" type="checkbox" />Share this record with the patient</label>
       <p className="form-note">Sharing requires the related evaluation to be released. A follow-up date records the plan; use Book next visit to reserve a slot.</p>

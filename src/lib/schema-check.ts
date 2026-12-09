@@ -5,8 +5,8 @@ import { all } from './db';
 const requiredColumns: Record<string, string[]> = Object.fromEntries(Object.entries({
   users: 'id name email password role active phone date_of_birth gender referral_source history avatar practitioner_logo specialty created_at',
   sessions: 'token user_id expires_at',
-  slots: 'id practitioner_id starts_at',
-  appointments: 'id patient_id practitioner_id starts_at service status reason amount created_at updated_at',
+  slots: 'id practitioner_id starts_at duration_minutes',
+  appointments: 'id patient_id practitioner_id starts_at duration_minutes service status reason amount created_at updated_at',
   notes: 'id patient_id practitioner_id appointment_id diagnosis notes plan published created_at assessment_json',
   invoices: 'id patient_id appointment_id amount status payment_reference created_at',
   notifications: 'id user_id title message is_read created_at',
@@ -16,6 +16,8 @@ const requiredColumns: Record<string, string[]> = Object.fromEntries(Object.entr
   rate_limits: 'key attempts window',
   care_links: 'patient_id clinician_id',
   physio_records: 'id patient_id practitioner_id assessment_id kind payload published created_at',
+  services: 'id practitioner_id name amount active',
+  service_catalogs: 'practitioner_id',
 }).map(([table, columns]) => [table, columns.split(' ')]));
 
 export async function verifyDatabaseSchema() {
@@ -31,6 +33,12 @@ export async function verifyDatabaseSchema() {
   const missing = Object.entries(requiredColumns).flatMap(([table, names]) =>
     names.filter(name => !present.has(`${table}.${name}`)).map(name => `${table}.${name}`));
   if (postgres && !present.has('audit.sequence')) missing.push('audit.sequence');
+  const indexes = postgres
+    ? await all<{name:string}>("SELECT indexname name FROM pg_indexes WHERE schemaname=current_schema()")
+    : await all<{name:string}>("SELECT name FROM sqlite_master WHERE type='index'");
+  const indexNames = new Set(indexes.map(index=>index.name));
+  for (const name of ['occupied_slot','patient_slot','service_names','patient_phone_identity','email_identity'])
+    if (!indexNames.has(name)) missing.push('index.'+name);
   if (missing.length) {
     throw new Error(`Database schema is out of date. Missing: ${missing.join(', ')}. Run db:migrate against this environment before deploying.`);
   }

@@ -52,7 +52,7 @@ export async function POST(request: Request) {
         if (!(file instanceof File) ||
             file.size === 0 ||
             file.size > 5 * 1024 * 1024)
-            return Response.json({ error: "Choose a file up to 5 MB." }, { status: 400 });
+            return Response.json({ error: "Choose a file up to 5 MB.", fieldErrors:{file:"Choose a non-empty file up to 5 MB."} }, { status: 400 });
         const content = Buffer.from(await file.arrayBuffer());
         const mime = content.subarray(0, 5).toString() === "%PDF-"
             ? "application/pdf"
@@ -64,9 +64,11 @@ export async function POST(request: Request) {
                     ? "image/jpeg"
                     : null;
         if (!mime || mime !== file.type)
-            return Response.json({ error: "Only valid PDF, PNG, and JPEG files are supported." }, { status: 400 });
+            return Response.json({ error: "Only valid PDF, PNG, and JPEG files are supported.", fieldErrors:{file:"Only valid PDF, PNG, and JPEG files are supported."} }, { status: 400 });
         const rawAppointmentId = String(form.get("appointmentId") || "");
         const appointmentId = rawAppointmentId && await one("SELECT id FROM appointments WHERE id=? AND patient_id=?", rawAppointmentId, patientId) ? rawAppointmentId : null;
+        if (rawAppointmentId && !appointmentId)
+            return Response.json({error:"Choose a visit for the selected patient.",fieldErrors:{appointmentId:"Choose a visit for the selected patient."}}, {status:400});
         const documentType = String(form.get("documentType") || "").trim().slice(0, 60);
         const description = String(form.get("description") || "").trim().slice(0, 2000);
         const fileId = id("FILE");

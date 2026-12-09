@@ -3,12 +3,13 @@ import {assessmentSchema,readAssessment} from './assessment';
 import {authorize,appointmentFor,canAccessPatient,createManagedUser} from './domain';
 import {one,run,transaction,id,audit,notify} from './db';
 import type {User} from './types';
+import {clinicalPatientInput} from './patient-input';
 
 const input=z.object({
   noteId:z.string().optional(),
   patientId:z.string().default(''),
   appointmentId:z.string().default(''),
-  newPatient:z.object({name:z.string().trim().min(1,'Enter the patient’s name.').max(200),email:z.email().max(200).transform(s=>s.toLowerCase()),phone:z.string().trim().max(30).default(''),password:z.string().min(8).max(15, 'Password must be 15 characters or fewer.').regex(/^(?=.*[A-Za-z])(?=.*\d)/)}).optional(),
+  newPatient:clinicalPatientInput.optional(),
   diagnosis:z.string().trim().min(1,'Enter a diagnosis or clinical summary before saving.').max(200),notes:z.string().trim().min(1,'Enter a chief complaint or clinical notes before saving.').max(10000),plan:z.string().trim().min(1,'Enter a treatment plan before saving.').max(10000),published:z.boolean(),assessment:assessmentSchema.optional(),
 });
 export async function saveClinicalNote(user:User,payload:unknown) {

@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Pool, types, type PoolClient } from 'pg';
 import { sqliteSchema, postgresSchema, careLinksSchema, physioSchema } from './schema';
+import {identifierIndexes, planIdentifierMigration} from './login-identifiers';
 
 // Never use ephemeral filesystem storage on Vercel.
 const databaseUrl = process.env.DATABASE_URL ? new URL(process.env.DATABASE_URL) : undefined;
@@ -52,6 +53,19 @@ function sqlite() {
     store.sqlite = new DatabaseSync(path);
     store.sqlite.exec(sqliteSchema + careLinksSchema + physioSchema);
     repairCorruptedSchema(store.sqlite);
+    if (store.sqlite.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'email' && c.notnull === 1)) {
+      const db = store.sqlite;
+      const definition = String(db.prepare("SELECT sql FROM sqlite_master WHERE name='users'").get()!.sql)
+        .replace(/CREATE TABLE users/i, 'CREATE TABLE users_email_migration').replace(/email TEXT NOT NULL/i, 'email TEXT');
+      db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;');
+      try {
+        db.exec(definition);
+        db.exec('INSERT INTO users_email_migration SELECT * FROM users; DROP TABLE users; ALTER TABLE users_email_migration RENAME TO users;');
+        if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('Patient email migration failed integrity validation.');
+        db.exec('COMMIT;');
+      } catch (error) { db.exec('ROLLBACK;'); throw error; }
+      finally { db.exec('PRAGMA foreign_keys=ON;'); }
+    }
     if (!store.sqlite.prepare('PRAGMA table_info(notes)').all().some(c => c.name === 'assessment_json')) store.sqlite.exec("ALTER TABLE notes ADD COLUMN assessment_json TEXT NOT NULL DEFAULT ''");
     if (store.sqlite.prepare('PRAGMA table_info(notes)').all().some(c => c.name === 'appointment_id' && c.notnull === 1)) {
       // Rebuild without renaming the old table so referencing foreign keys retain their target.
@@ -83,12 +97,25 @@ function sqlite() {
       store.sqlite.exec("ALTER TABLE appointments ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''");
       store.sqlite.exec("UPDATE appointments SET updated_at=created_at");
     }
+    if (!store.sqlite.prepare('PRAGMA table_info(slots)').all().some(c => c.name === 'duration_minutes')) store.sqlite.exec("ALTER TABLE slots ADD COLUMN duration_minutes INTEGER NOT NULL DEFAULT 60");
+    if (!store.sqlite.prepare('PRAGMA table_info(appointments)').all().some(c => c.name === 'duration_minutes')) store.sqlite.exec("ALTER TABLE appointments ADD COLUMN duration_minutes INTEGER NOT NULL DEFAULT 60");
   }
   // Hot reload can retain the shared SQLite handle across module updates. Keep
   // this guard outside the initial-open block so newly added columns are also
   // applied to an already-open development database.
   if (!store.sqlite.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'practitioner_logo')) {
     store.sqlite.exec("ALTER TABLE users ADD COLUMN practitioner_logo TEXT NOT NULL DEFAULT ''");
+  }
+  if (!store.sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='services'").get()) store.sqlite.exec(careLinksSchema);
+  if (!store.sqlite.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='patient_phone_identity'").get()) {
+    const db = store.sqlite;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const updates = planIdentifierMigration(db.prepare('SELECT id,role,phone,email FROM users').all() as unknown as Parameters<typeof planIdentifierMigration>[0]);
+      for (const user of updates) db.prepare('UPDATE users SET phone=?,email=? WHERE id=?').run(user.phone,user.email,user.id);
+      db.exec(identifierIndexes);
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
   }
   return store.sqlite;
 }
@@ -123,7 +150,7 @@ async function query(sql:string,args:SQLInputValue[]) {
   };
   return active==='sqlite'?execute():locked(execute);
 }
-export async function all<T>(sql:string,...args:SQLInputValue[]):Promise<T[]> {return (await query(sql,args)).rows as T[];}
+export async function all<T>(sql:string,...args:SQLInputValue[]):Promise<T[]> {return (await query(sql,args)).rows.map(row => Object.hasOwn(row, 'email') && row.email === null ? {...row, email: ''} : row) as T[];}
 export async function one<T>(sql:string,...args:SQLInputValue[]):Promise<T|undefined> {return (await all<T>(sql,...args))[0];}
 export async function run(sql:string,...args:SQLInputValue[]) {const result=await query(sql,args);return {changes:result.rowCount??0};}
 export async function transaction<T>(fn:()=>Promise<T>|T):Promise<T>{
@@ -146,7 +173,18 @@ export async function transaction<T>(fn:()=>Promise<T>|T):Promise<T>{
     }finally{client.release();}
   }
 }
-export async function initializeDatabase(){if(connectionString)await pool().query(postgresSchema + careLinksSchema + physioSchema + "ALTER TABLE users ADD COLUMN IF NOT EXISTS specialty TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS date_of_birth TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS gender TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_source TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS practitioner_logo TEXT NOT NULL DEFAULT ''; ALTER TABLE notes ADD COLUMN IF NOT EXISTS assessment_json TEXT NOT NULL DEFAULT ''; ALTER TABLE notes ALTER COLUMN appointment_id DROP NOT NULL; ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar TEXT NOT NULL DEFAULT ''; ALTER TABLE files ADD COLUMN IF NOT EXISTS appointment_id TEXT REFERENCES appointments(id); ALTER TABLE files ADD COLUMN IF NOT EXISTS document_type TEXT NOT NULL DEFAULT ''; ALTER TABLE files ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''; ALTER TABLE appointments ADD COLUMN IF NOT EXISTS updated_at TEXT NOT NULL DEFAULT ''; UPDATE appointments SET updated_at=created_at WHERE updated_at=''; ALTER TABLE appointments ALTER COLUMN updated_at SET DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'));");else sqlite();}
+async function initializeBaseDatabase(){if(connectionString)await pool().query(postgresSchema + careLinksSchema + physioSchema + "ALTER TABLE users ADD COLUMN IF NOT EXISTS specialty TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS date_of_birth TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS gender TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_source TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS practitioner_logo TEXT NOT NULL DEFAULT ''; ALTER TABLE notes ADD COLUMN IF NOT EXISTS assessment_json TEXT NOT NULL DEFAULT ''; ALTER TABLE notes ALTER COLUMN appointment_id DROP NOT NULL; ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar TEXT NOT NULL DEFAULT ''; ALTER TABLE files ADD COLUMN IF NOT EXISTS appointment_id TEXT REFERENCES appointments(id); ALTER TABLE files ADD COLUMN IF NOT EXISTS document_type TEXT NOT NULL DEFAULT ''; ALTER TABLE files ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''; ALTER TABLE appointments ADD COLUMN IF NOT EXISTS updated_at TEXT NOT NULL DEFAULT ''; UPDATE appointments SET updated_at=created_at WHERE updated_at=''; ALTER TABLE appointments ALTER COLUMN updated_at SET DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'));");else sqlite();}
+export async function initializeDatabase() {
+  await initializeBaseDatabase();
+  if (!connectionString) return;
+  await transaction(async () => {
+    await query('LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE',[]);
+    const rows = await all<Parameters<typeof planIdentifierMigration>[0][number]>('SELECT id,role,phone,email FROM users');
+    const updates = planIdentifierMigration(rows);
+    for (const user of updates) await run('UPDATE users SET phone=?,email=? WHERE id=?',user.phone,user.email,user.id);
+    await query(identifierIndexes,[]);
+  });
+}
 export async function closeDatabase(){await store.pool?.end();store.sqlite?.close();delete store.pool;delete store.sqlite;}
 export function id(prefix:string){return `${prefix}-${randomUUID().slice(0,12)}`;}
 export async function audit(actor:string,action:string,entity:string){await run('INSERT INTO audit(id,actor_id,action,entity) VALUES (?,?,?,?)',id('log'),actor,action,entity);}

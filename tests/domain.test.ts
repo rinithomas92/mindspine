@@ -25,7 +25,7 @@ for (const [id, name, role] of users)
 const patient = (await one<User>("SELECT * FROM users WHERE id=?", "p1"))!, other = (await one<User>("SELECT * FROM users WHERE id=?", "p2"))!, doctor = (await one<User>("SELECT * FROM users WHERE id=?", "c1"))!, admin = (await one<User>("SELECT * FROM users WHERE id=?", "a1"))!;
 const future = (offset: number) => new Date(Date.now() + offset * 86400000).toISOString();
 for (let i = 1; i <= 6; i++)
-    await run("INSERT INTO slots VALUES (?,?,?)", "slot" + i, "c1", future(i + 2));
+    await run("INSERT INTO slots(id,practitioner_id,starts_at,duration_minutes) VALUES (?,?,?,?)", "slot" + i, "c1", future(i + 2), 60);
 test("password hashes are salted and verified without plaintext storage", () => {
     const a = hashPassword("a sufficiently long password"), b = hashPassword("a sufficiently long password");
     assert.notEqual(a, b);
@@ -59,6 +59,19 @@ test("patient cannot book as another user; booking creates invoice and notificat
 test("second booking for an occupied slot fails without extra invoice", async () => {
     await assert.rejects(async () => await book(other, "slot1", "p2", "Initial consultation", ""), /already booked/);
     assert.equal((await all("SELECT id FROM invoices")).length, 1);
+});
+test("variable-duration slots persist and overlapping bookings are rejected", async () => {
+    const starts = future(12);
+    await run("INSERT INTO slots(id,practitioner_id,starts_at,duration_minutes) VALUES (?,?,?,?)", "long-slot", "c1", starts, 90);
+    assert.equal((await one<{ duration_minutes: number }>("SELECT duration_minutes FROM slots WHERE id=?", "long-slot"))?.duration_minutes, 90);
+    const appointment = await book(patient, "long-slot", "p1", "Progress review", "");
+    assert.equal((await one<{ duration_minutes: number }>("SELECT duration_minutes FROM appointments WHERE id=?", appointment))?.duration_minutes, 90);
+    const overlap = new Date(new Date(starts).getTime() + 30 * 60000).toISOString();
+    await run("INSERT INTO slots(id,practitioner_id,starts_at,duration_minutes) VALUES (?,?,?,?)", "overlap-slot", "c1", overlap, 30);
+    await assert.rejects(() => book(other, "overlap-slot", "p2", "Progress review", ""), /overlaps/);
+    await run("DELETE FROM invoices WHERE appointment_id=?", appointment);
+    await run("DELETE FROM appointments WHERE id=?", appointment);
+    await run("DELETE FROM slots WHERE id IN (?,?)", "long-slot", "overlap-slot");
 });
 test("patient record access follows ownership and practitioner relationship", async () => {
     assert(await canAccessPatient(patient, "p1"));
@@ -97,7 +110,7 @@ test("patient cancellation cutoff is enforced and a paid invoice is never automa
         status: string;
     }>("SELECT status FROM invoices WHERE appointment_id=?", a))?.status, "paid");
     const soon = future(0.1);
-    await run("INSERT INTO slots VALUES (?,?,?)", "soon", "c1", soon);
+    await run("INSERT INTO slots(id,practitioner_id,starts_at,duration_minutes) VALUES (?,?,?,?)", "soon", "c1", soon, 60);
     const b = await book(patient, "soon", "p1", "Progress review", "");
     await assert.rejects(async () => await changeAppointment(patient, b, "cancel"), /hours notice/);
 });
@@ -154,15 +167,15 @@ test("database records have plain object prototypes for React serialization", as
 
 test('clinician-created patients are visible only to their care team and staff creation stays restricted', async()=>{
  const {createManagedUser}=await import('../src/lib/domain');
- const newId=await createManagedUser(doctor,{name:'New patient',email:'created@example.test',role:'patient',password:'A-strong-test-password1',phone:'12345'});
+ const newId=await createManagedUser(doctor,{name:'New patient',email:'created@example.test',role:'patient',password:'StrongPass123',phone:'+919876543215'});
  assert.equal(await canAccessPatient(doctor,newId),true);
  const otherDoctor=(await one<User>('SELECT * FROM users WHERE id=?','c2'))!;
  assert.equal(await canAccessPatient(otherDoctor,newId),false);
  assert((await getAppData(doctor)).patients.some(p=>p.id===newId));
  assert(!(await getAppData(otherDoctor)).patients.some(p=>p.id===newId));
- await assert.rejects(()=>createManagedUser(doctor,{name:'Forbidden',email:'staff@example.test',role:'admin',password:'A-strong-test-password1',phone:''}));
- await assert.rejects(()=>createManagedUser(patient,{name:'Forbidden',email:'someone@example.test',role:'patient',password:'A-strong-test-password1',phone:''}));
- await assert.rejects(()=>createManagedUser(doctor,{name:'Duplicate',email:'created@example.test',role:'patient',password:'A-strong-test-password1',phone:''}));
+ await assert.rejects(()=>createManagedUser(doctor,{name:'Forbidden',email:'staff@example.test',role:'admin',password:'StrongPass123',phone:''}));
+ await assert.rejects(()=>createManagedUser(patient,{name:'Forbidden',email:'someone@example.test',role:'patient',password:'StrongPass123',phone:''}));
+ await assert.rejects(()=>createManagedUser(doctor,{name:'Duplicate',email:'created@example.test',role:'patient',password:'StrongPass123',phone:'+919876543216'}),/already registered/);
  assert.equal((await all('SELECT * FROM users WHERE email=?','created@example.test')).length,1);
 });
 
@@ -170,11 +183,11 @@ test('administrator can create supported clinical specialties without giving the
  const {createManagedUser}=await import('../src/lib/domain');
  const {matchesPortal}=await import('../src/lib/auth-input');
  for(const specialty of ['psychologist','physiotherapist'] as const){
-  const newId=await createManagedUser(admin,{name:'Mental health clinician',email:specialty+'@example.test',role:specialty,password:'Strong-test-password-123',phone:''});
+  const newId=await createManagedUser(admin,{name:'Mental health clinician',email:specialty+'@example.test',role:specialty,password:'StrongPass123',phone:''});
   const clinician=(await one<User>('SELECT * FROM users WHERE id=?',newId))!;
   assert.equal(clinician.role,'practitioner');assert.equal(clinician.specialty,specialty);
   assert.equal(matchesPortal(clinician,specialty),true);assert.equal(matchesPortal(clinician,'admin'),false);
   assert.equal(matchesPortal(clinician,specialty==='physiotherapist'?'psychologist':'physiotherapist'),false);
-  await assert.rejects(()=>createManagedUser(doctor,{name:'Unauthorized',email:'forbidden-'+specialty+'@example.test',role:specialty,password:'Strong-test-password-123',phone:''}));
+  await assert.rejects(()=>createManagedUser(doctor,{name:'Unauthorized',email:'forbidden-'+specialty+'@example.test',role:specialty,password:'StrongPass123',phone:''}));
  }
 });

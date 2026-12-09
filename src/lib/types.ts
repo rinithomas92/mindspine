@@ -1,5 +1,6 @@
 export type Role = "patient" | "practitioner" | "admin";
 export type User = {
+    portal_access?: number;
     id: string;
     name: string;
     email: string;
@@ -23,6 +24,7 @@ export type Appointment = {
     patient: string;
     practitioner: string;
     starts_at: string;
+    duration_minutes: number;
     service: string;
     status: "confirmed" | "completed" | "cancelled";
     reason: string;
@@ -68,6 +70,7 @@ export type Slot = {
     practitioner_id: string;
     practitioner: string;
     starts_at: string;
+    duration_minutes: number;
     booked: number;
 };
 export type FileRecord = {
@@ -90,6 +93,7 @@ export type Audit = {
     created_at: string;
 };
 export type AppData = {
+    services: import('./services').Service[];
     physioRecords: import("./physio").PhysioRecord[];
     generatedAt: string;
     user: User;

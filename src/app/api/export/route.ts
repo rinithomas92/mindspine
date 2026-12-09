@@ -1,6 +1,8 @@
 import {physioLines} from "@/lib/physio";
 import { assessmentLines } from "@/lib/assessment";
 import ExcelJS from "exceljs";
+import {reportRange} from '@/lib/report-range';
+import {collectFieldErrors} from '@/lib/field-errors';
 import { currentUser } from "@/lib/auth";
 import { getAppData } from "@/lib/data";
 import { audit } from "@/lib/db";
@@ -15,6 +17,8 @@ export async function GET(request: Request) {
     const clinicianId = params.get("clinicianId") || "";
     const start = params.get("start") || "";
     const end = params.get("end") || "";
+    const range = reportRange.safeParse({start,end});
+    if (!range.success) return Response.json({error:range.error.issues[0].message,fieldErrors:collectFieldErrors(range.error.issues)}, {status:400});
     const appointmentStatus = params.get("appointmentStatus") || "all";
     const paymentStatus = params.get("paymentStatus") || "all";
     const selectedDatasets = new Set((params.get("datasets") || "patients,clinicians,appointments,billing").split(","));

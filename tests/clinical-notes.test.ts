@@ -43,13 +43,18 @@ test('migration preserves existing notes and dependent rehab records while allow
  assert.equal((await all('SELECT * FROM invoices')).length,0);
 });
 test('patient and note creation is atomic and grants only patient access',async()=>{
- const result=await saveClinicalNote(clinician,{...draft,newPatient:{name:'New patient',email:'new@example.test',password:'DemoPassword1',phone:''}});
+ const result=await saveClinicalNote(clinician,{...draft,newPatient:{name:'New patient',email:'new@example.test',password:'DemoPassword1',phone:'+919876543210',portalAccess:true}});
  assert.equal((await one<User>('SELECT * FROM users WHERE id=?',result.patientId))!.role,'patient');
  assert(await one('SELECT * FROM care_links WHERE patient_id=? AND clinician_id=?',result.patientId,'c'));
- await assert.rejects(saveClinicalNote(clinician,{...draft,newPatient:{name:'Duplicate',email:'new@example.test',password:'DemoPassword1'}}));
+ await assert.rejects(saveClinicalNote(clinician,{...draft,newPatient:{name:'Duplicate',email:'new@example.test',password:'DemoPassword1',phone:'+919876543211',portalAccess:true}}),/already registered/);
  await run("CREATE TRIGGER fail_test_note BEFORE INSERT ON notes WHEN NEW.diagnosis='force rollback' BEGIN SELECT RAISE(ABORT,'test rollback'); END;");
- await assert.rejects(saveClinicalNote(clinician,{...draft,diagnosis:'force rollback',newPatient:{name:'Rollback',email:'rollback@example.test',password:'DemoPassword1'}}));
+ await assert.rejects(saveClinicalNote(clinician,{...draft,diagnosis:'force rollback',newPatient:{name:'Rollback',email:'rollback@example.test',password:'DemoPassword1',phone:'+919876543212',portalAccess:true}}),/test rollback/);
  assert.equal(await one("SELECT id FROM users WHERE email='rollback@example.test'"),undefined);
+ const offline=await saveClinicalNote(clinician,{...draft,newPatient:{name:'Offline patient',email:'',phone:'+919876543213'}});
+ assert.equal((await one<{password:string}>('SELECT password FROM users WHERE id=?',offline.patientId))!.password,'!portal-disabled');
+ const online=(await one<{password:string}>('SELECT password FROM users WHERE id=?',result.patientId))!;
+ const {verifyPassword}=await import('../src/lib/password');
+ assert(verifyPassword('DemoPassword1',online.password));
 });
 test('rejects unrelated patients, mismatched visits and non-clinician authors',async()=>{
  await assert.rejects(saveClinicalNote(clinician,{...draft,patientId:'p2'}));

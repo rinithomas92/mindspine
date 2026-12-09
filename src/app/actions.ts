@@ -9,17 +9,29 @@ import { authInput, matchesPortal } from "@/lib/auth-input";
 import { one, all, run, id, transaction, audit, notify } from "@/lib/db";
 import { createManagedUser, authorize, book, changeAppointment, editAppointmentDetails, deleteAppointment, appointmentFor, takeRateLimit, peekRateLimit, clearRateLimit, canAccessPatient, } from "@/lib/domain";
 import type { User, Invoice } from "@/lib/types";
+import { phoneInput, normalizePhone } from '@/lib/phone';
+import {initialPassword} from '@/lib/patient-input';
+import {collectFieldErrors, FieldError, type FieldErrors} from '@/lib/field-errors';
+import {canonicalPhoneSql} from '@/lib/login-identifiers';
+import {saveService} from '@/lib/services';
+import {saveAvailability} from '@/lib/availability';
 const text = z.string().trim().min(1, "This field is required.").max(200, "Must be 200 characters or fewer.");
 const email = z
     .email("Enter a valid email address.")
     .max(200, "Must be 200 characters or fewer.")
     .transform((v) => v.toLowerCase());
-const password = z.string().min(8, "Use at least 8 characters, including letters and numbers.").max(15, "Password must be 15 characters or fewer.").regex(/^(?=.*[A-Za-z])(?=.*\d)/, "Use at least 8 characters, including letters and numbers.");
+const password = initialPassword;
 const dob = z.string().trim().max(20).optional().default("").refine((v) => !v || new Date(v).getTime() <= Date.now(), "Date of birth cannot be in the future.");
 type Result = {
     ok: boolean;
     message: string;
+    fieldErrors?: FieldErrors;
 };
+function failure(error: unknown): Result {
+    const fieldErrors = error instanceof z.ZodError ? collectFieldErrors(error.issues)
+        : error instanceof FieldError ? {[error.field]: error.message} : {};
+    return {ok:false, message:errorMessage(error), ...(Object.keys(fieldErrors).length ? {fieldErrors} : {})};
+}
 function errorMessage(error: unknown) {
     if (error instanceof z.ZodError)
         return error.issues[0]?.message || "Check your input.";
@@ -29,14 +41,18 @@ function errorMessage(error: unknown) {
     return "Unable to save. Check your details and try again.";
 }
 export async function authenticate(payload: unknown): Promise<Result> {
-    const data = authInput.parse(payload);
-    const limitKey = "auth:" + data.email;
     try {
+        const data = authInput.parse(payload);
+        const limitKey = "auth:" + data.email;
         await peekRateLimit(limitKey);
-        const user = await one<User & { password: string }>("SELECT * FROM users WHERE email=?", data.email);
+        const matches = await all<User & {password:string}>(data.email.startsWith('+')
+            ? "SELECT * FROM users WHERE ("+canonicalPhoneSql+")=? AND role='patient'"
+            : "SELECT * FROM users WHERE lower(trim(email))=?", data.email);
+        authorize(matches.length <= 1, 'Sign-in details are incorrect.');
+        const user = matches[0];
         if (data.register && user && user.active === 0) {
             await takeRateLimit(limitKey);
-            authorize(false, "This email was used by an account that has been removed. Contact your clinic administrator to reactivate it before registering again.");
+            authorize(false, "We couldn’t sign you in with these details. Contact your clinic administrator for help.");
         }
         if (data.register && !user) {
             password.parse(data.password);
@@ -55,7 +71,7 @@ export async function authenticate(payload: unknown): Promise<Result> {
                 await takeRateLimit(limitKey);
                 authorize(user && verifyPassword(data.password, user.password) && user.active === 1, data.register
                     ? "We couldn’t sign you in with these details. If you already have an account, enter its original password. For a password reset, contact your clinic administrator."
-                    : "Email or password is incorrect, or the account is inactive.");
+                    : "Sign-in details are incorrect.");
                 authorize(false, "This account belongs to a different workspace. Choose the matching sign-in option or contact your clinic administrator.");
             }
             await createSession(user!.id);
@@ -66,8 +82,20 @@ export async function authenticate(payload: unknown): Promise<Result> {
         return { ok: true, message: "Signed in." };
     }
     catch (e) {
-        return { ok: false, message: errorMessage(e) };
+        return failure(e);
     }
+}
+async function validatedContactPhone(target: User, input: string) {
+    if (input === target.phone) return target.phone;
+    if (!input && target.role === 'patient' && !target.email)
+        throw new FieldError('phone', 'Keep a phone number on this account so the patient can sign in.');
+    if (!input) return '';
+    const parsed = phoneInput.safeParse(input);
+    if (!parsed.success) throw new FieldError('phone', parsed.error.issues[0].message);
+    const contacts = await all<{phone:string}>("SELECT phone FROM users WHERE id<>? AND phone<>'' AND (role='patient' OR role=?)", target.id, target.role);
+    if (contacts.some(contact => normalizePhone(contact.phone) === parsed.data))
+        throw new FieldError('phone', 'This phone number is already registered.');
+    return parsed.data;
 }
 export async function logout() {
     await destroySession();
@@ -77,6 +105,7 @@ export async function mutate(action: string, payload: unknown): Promise<Result> 
     try {
         const user = await requireUser();
         switch (action) {
+            case 'service': { await saveService(user,payload); break; }
             case "book": {
                 const d = z
                     .object({
@@ -144,12 +173,14 @@ export async function mutate(action: string, payload: unknown): Promise<Result> 
                     id: text,
                     action: z.enum(["paid", "refunded"]),
                     reference: z.string().trim().min(3).max(200),
+                        date: z.iso.date().refine(value => value <= new Date(Date.now()+330*60000).toISOString().slice(0,10), 'Choose a payment date that is not in the future.').optional(),
                 })
                     .parse(payload);
                 authorize(d.action === "paid" ? user.role === "admin" || user.role === "practitioner" : user.role === "admin");
                 await transaction(async () => {
                     const invoice = await one<Invoice>("SELECT * FROM invoices WHERE id=?", d.id);
                     authorize(invoice, "Invoice not found.");
+                    authorize(Number.isSafeInteger(invoice.amount) && invoice.amount >= 0, "The invoice amount is invalid.");
                     authorize(d.action === "paid"
                         ? invoice.status === "unpaid"
                         : invoice.status === "paid", "This invoice cannot make that status change.");
@@ -169,11 +200,13 @@ export async function mutate(action: string, payload: unknown): Promise<Result> 
                 const d = z
                     .object({
                     name: text,
-                    phone: z.string().trim().regex(/^(\d{10})?$/, "Enter a valid 10-digit phone number.").optional().default(""),
+                    phone: z.string().trim().max(30).optional().default(""),
                     history: z.string().trim().max(5000),
                 })
                     .parse(payload);
-                await run("UPDATE users SET name=?,phone=?,history=? WHERE id=?", d.name, d.phone, d.history, user.id);
+                await transaction(async () => {
+                    await run("UPDATE users SET name=?,phone=?,history=? WHERE id=?", d.name, await validatedContactPhone(user,d.phone), d.history, user.id);
+                });
                 await audit(user.id, "profile.updated", user.id);
                 break;
             }
@@ -183,7 +216,7 @@ export async function mutate(action: string, payload: unknown): Promise<Result> 
                     .object({
                     id: text,
                     name: text,
-                    phone: z.string().trim().regex(/^(\d{10})?$/, "Enter a valid 10-digit phone number.").optional().default(""),
+                    phone: z.string().trim().max(30).optional().default(""),
                     date_of_birth: dob,
                     gender: z.string().trim().max(40).optional().default(""),
                     history: z.string().trim().max(5000).optional().default(""),
@@ -196,7 +229,7 @@ export async function mutate(action: string, payload: unknown): Promise<Result> 
                 authorize(target, "Patient not found.");
                 authorize(user.role === "admin" || await canAccessPatient(user, d.id), "You do not have access to this patient.");
                 await transaction(async () => {
-                    await run("UPDATE users SET name=?,phone=?,date_of_birth=?,gender=?,history=?,referral_source=? WHERE id=?", d.name, d.phone, d.date_of_birth, d.gender, d.history, d.referral_source, d.id);
+                    await run("UPDATE users SET name=?,phone=?,date_of_birth=?,gender=?,history=?,referral_source=? WHERE id=?", d.name, await validatedContactPhone(target,d.phone), d.date_of_birth, d.gender, d.history, d.referral_source, d.id);
                     if (d.avatar === "__REMOVE__")
                         await run("UPDATE users SET avatar='' WHERE id=?", d.id);
                     else if (d.avatar)
@@ -213,7 +246,7 @@ export async function mutate(action: string, payload: unknown): Promise<Result> 
                 const u = await one<{
                     password: string;
                 }>("SELECT password FROM users WHERE id=?", user.id);
-                authorize(u && verifyPassword(d.current, u.password), "Current password is incorrect.");
+                if (!u || !verifyPassword(d.current,u.password)) throw new FieldError('current','Current password is incorrect.');
                 await run("UPDATE users SET password=? WHERE id=?", hashPassword(d.next), user.id);
                 await run("DELETE FROM sessions WHERE user_id=?", user.id);
                 await createSession(user.id);
@@ -225,18 +258,29 @@ export async function mutate(action: string, payload: unknown): Promise<Result> 
                 const d = z
                     .object({
                     name: text,
-                    email,
+                    email: z.union([email, z.literal('')]).optional().default(''),
                     role: z.enum(["patient", "psychologist", "physiotherapist", "admin"]),
-                    password,
-                    phone: z.string().trim().regex(/^(\d{10})?$/, "Enter a valid 10-digit phone number.").optional().default(""),
+                    password: z.string().optional().default(''),
+                    portalAccess: z.enum(['on','off']).optional().default('off'),
+                    phone: z.string().trim().max(30).optional().default(""),
                     date_of_birth: dob,
                     gender: z.string().trim().max(40).optional().default(""),
                     referral_source: z.string().trim().max(100).optional().default(""),
                     avatar: z.string().max(3_000_000).optional().default(""),
                     practitioner_logo: z.string().max(3_000_000).optional().default(""),
                 })
+                    .superRefine((value, ctx) => {
+                        if (value.role === 'patient' || value.phone) {
+                            const phone = phoneInput.safeParse(value.phone);
+                            if (!phone.success) ctx.addIssue({code:'custom', path:['phone'], message:phone.error.issues[0].message});
+                        }
+                        if (value.role !== 'patient' || value.portalAccess === 'on') {
+                            const initial = password.safeParse(value.password);
+                            if (!initial.success) ctx.addIssue({code:'custom', path:['password'], message:initial.error.issues[0].message});
+                        }
+                    })
                     .parse(payload);
-                await createManagedUser(user,d);
+                await createManagedUser(user,{...d, phone:normalizePhone(d.phone), portalAccess: d.portalAccess === 'on'});
                 break;
             }
             case "staffProfile": {
@@ -245,7 +289,7 @@ export async function mutate(action: string, payload: unknown): Promise<Result> 
                     .object({
                     id: text,
                     name: text,
-                    phone: z.string().trim().regex(/^(\d{10})?$/, "Enter a valid 10-digit phone number.").optional().default(""),
+                    phone: z.string().trim().max(30).optional().default(""),
                     specialty: z.enum(["psychologist", "physiotherapist", ""]).optional().default(""),
                     practitioner_logo: z.string().max(3_000_000).optional().default(""),
                 })
@@ -254,7 +298,7 @@ export async function mutate(action: string, payload: unknown): Promise<Result> 
                 authorize(target, "User not found.");
                 authorize(target!.role === "admin" || target!.role === "practitioner", "Only clinician and administrator accounts can be edited here.");
                 await transaction(async () => {
-                    await run("UPDATE users SET name=?,phone=? WHERE id=?", d.name, d.phone, d.id);
+                    await run("UPDATE users SET name=?,phone=? WHERE id=?", d.name, await validatedContactPhone(target,d.phone), d.id);
                     if (target!.role === "practitioner" && d.specialty)
                         await run("UPDATE users SET specialty=? WHERE id=?", d.specialty, d.id);
                     if (target!.role === "practitioner" && d.practitioner_logo)
@@ -273,13 +317,22 @@ export async function mutate(action: string, payload: unknown): Promise<Result> 
                 });
                 break;
             }
+            case "enablePatientAccess": {
+                const d = z.object({id:text,password}).parse(payload);
+                authorize(user.role === 'admin' || await canAccessPatient(user,d.id));
+                const target = await one<{password:string}>("SELECT password FROM users WHERE id=? AND role='patient' AND active=1", d.id);
+                authorize(target && target.password === '!portal-disabled', 'Portal access is already enabled or the patient is inactive.');
+                await run('UPDATE users SET password=? WHERE id=?',hashPassword(d.password),d.id);
+                await audit(user.id,'patient.portal_enabled',d.id);
+                break;
+            }
             case "resetPassword": {
                 authorize(user.role === "admin");
                 const d = z.object({ id: text, password }).parse(payload);
                 authorize(d.id !== user.id, "Change your own password in Settings.");
-                authorize(await one("SELECT id FROM users WHERE id=?", d.id), "User not found.");
                 await transaction(async () => {
-                    await run("UPDATE users SET password=? WHERE id=?", hashPassword(d.password), d.id);
+                    const result = await run("UPDATE users SET password=? WHERE id=? AND password<>?", hashPassword(d.password), d.id, "!portal-disabled");
+                    authorize(result.changes, "Account unavailable for password reset. Enable portal access first if it is disabled.");
                     await run("DELETE FROM sessions WHERE user_id=?", d.id);
                     await audit(user.id, "password.reset_by_admin", d.id);
                     await notify(d.id, "Your password was reset", "A clinic administrator reset your password. Contact the clinic if you did not request this.");
@@ -381,23 +434,12 @@ export async function mutate(action: string, payload: unknown): Promise<Result> 
                 });
                 break;
             }
-            case "slot": {
-                authorize(user.role !== "patient");
-                const d = z
-                    .object({ practitionerId: text, startsAt: z.iso.datetime() })
-                    .parse(payload);
-                authorize(user.role === "admin" || d.practitionerId === user.id);
-                authorize(await one("SELECT id FROM users WHERE id=? AND role='practitioner' AND active=1", d.practitionerId), "Clinician not found.");
-                const time = new Date(d.startsAt);
-                authorize(time.getTime() > Date.now(), "Choose a future time.");
-                authorize(time.getUTCMinutes() === 30 && time.getUTCSeconds() === 0, "Use an hourly clinic slot in India time, such as 10:00.");
-                const existingSlot = await one("SELECT id FROM slots WHERE practitioner_id=? AND starts_at=?", d.practitionerId, d.startsAt);
-                if (existingSlot) {
-                    const hasAppointment = await one("SELECT id FROM appointments WHERE practitioner_id=? AND starts_at=? AND status!='cancelled'", d.practitionerId, d.startsAt);
-                    authorize(false, hasAppointment ? "This time is already booked by a patient appointment." : "A slot already exists for this clinician at this time.");
-                }
-                await run("INSERT INTO slots VALUES (?,?,?)", id("SLT"), d.practitionerId, d.startsAt);
-                await audit(user.id, "schedule.slot_added", d.practitionerId);
+            case "slot":
+            case "slots": {
+                await saveAvailability(user, action === "slot" ? {
+                    practitionerId: (payload as {practitionerId?:string})?.practitionerId,
+                    slots: [payload],
+                } : payload);
                 break;
             }
             case "deleteSlot": {
@@ -465,6 +507,6 @@ export async function mutate(action: string, payload: unknown): Promise<Result> 
         return { ok: true, message: messages[action] || "Changes saved successfully." };
     }
     catch (e) {
-        return { ok: false, message: errorMessage(e) };
+        return failure(e);
     }
 }

@@ -2,8 +2,9 @@ import type {PhysioRecord} from "./physio";
 import { patientNote } from './note-visibility';
 import { all, audit } from "./db";
 import { settings } from "./domain";
+import {ensureServices, type Service} from './services';
 import type { AppData, User, Appointment, ClinicalNote, Invoice, Notification, Slot, FileRecord, Audit, } from "./types";
-const publicUser = "id,name,email,role,specialty,active,phone,date_of_birth,gender,referral_source,avatar,practitioner_logo,created_at";
+const publicUser = "CASE WHEN password='!portal-disabled' THEN 0 ELSE 1 END portal_access,id,name,email,role,specialty,active,phone,date_of_birth,gender,referral_source,avatar,practitioner_logo,created_at";
 export async function getAppData(user: User): Promise<AppData> {
     const apFilter = user.role === "admin"
         ? "1=1"
@@ -50,7 +51,10 @@ export async function getAppData(user: User): Promise<AppData> {
         clinicianMap.get(row.patient_id)!.add(row.clinician_id);
     }
     const patients = rawPatients.map((p) => ({ ...p, clinicianIds: [...(clinicianMap.get(p.id) ?? [])] }));
+    for (const practitioner of practitioners) await ensureServices(practitioner.id);
+    const services = await all<Service>('SELECT * FROM services ORDER BY name');
     return {
+        services,
         physioRecords,
         generatedAt: new Date().toISOString(),
         user: {
@@ -71,6 +75,7 @@ export async function getAppData(user: User): Promise<AppData> {
         },
         appointments,
         patients: patients.map((p) => ({
+            portal_access: p.portal_access,
             id: p.id,
             name: p.name,
             email: p.email,

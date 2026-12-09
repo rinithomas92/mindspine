@@ -1,0 +1,21 @@
+.editor label select[aria-label^="Start "] {
+  margin-top: 0;
+}
+
+.confirmation {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  width: min(410px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  border-radius: 16px;
+}
+
+.confirmation::backdrop {
+  background: rgba(18, 35, 30, .42);
+  backdrop-filter: blur(3px) saturate(.9);
+}

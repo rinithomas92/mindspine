@@ -26,8 +26,8 @@ export const assessmentSchema = z.object({
     visibleToPatient:z.boolean().optional(),
   })),
 }).superRefine((a,ctx)=>{
-  if(!z.iso.date().safeParse(a.fields.evaluationDate).success)ctx.addIssue({code:'custom',message:'Enter a valid evaluation date.'});
-  if(a.fields.age && (!/^\d{1,3}$/.test(a.fields.age)||Number(a.fields.age)>130))ctx.addIssue({code:'custom',message:'Enter an age between 0 and 130.'});
+  if(!z.iso.date().safeParse(a.fields.evaluationDate).success)ctx.addIssue({code:'custom',path:['fields','evaluationDate'],message:'Enter a valid evaluation date.'});
+  if(a.fields.age && (!/^\d{1,3}$/.test(a.fields.age)||Number(a.fields.age)>130))ctx.addIssue({code:'custom',path:['fields','age'],message:'Enter an age between 0 and 130.'});
   const allowed=(a.type==='chiropractic'?evaluationGroups:standardGroups).flatMap(g=>g.fields.map(f=>f[0] as string));
   if(Object.keys(a.fields).some(k=>!allowed.includes(k)))ctx.addIssue({code:'custom',message:'Field does not belong to this form.'});
 });

@@ -25,14 +25,14 @@ function day(offset: number, hour: number) {
     return new Date(`${local}T${String(hour).padStart(2, "0")}:00:00+05:30`).toISOString();
 }
 await transaction(async () => {
-    for (const [uid, name, email, role] of accounts)
-        await run("INSERT INTO users(id,name,email,password,role,phone,history) VALUES (?,?,?,?,?,?,?)", uid, name, email, pwd, role, role === "patient" ? "+91 90000 00000" : "", role === "patient"
+    for (const [accountIndex, [uid, name, email, role]] of accounts.entries())
+        await run("INSERT INTO users(id,name,email,password,role,phone,history) VALUES (?,?,?,?,?,?,?)", uid, name, email, pwd, role, role === "patient" ? "+9190000"+String(accountIndex).padStart(5,"0") : "", role === "patient"
             ? "Fictional evaluation record. Desk-based work; occasional lower back discomfort. No known allergies reported."
             : "");
     for (let i = 0; i < 21; i++)
         for (const doctor of ["doctor", "doctor2"])
             for (const hour of [9, 10, 11, 12, 14, 15, 16, 17])
-                await run("INSERT INTO slots VALUES (?,?,?)", id("SLT"), doctor, day(i, hour));
+                await run("INSERT INTO slots(id,practitioner_id,starts_at,duration_minutes) VALUES (?,?,?,?)", id("SLT"), doctor, day(i, hour), 60);
     const bookings = [
         [-12, 10, "patient", "doctor", 2],
         [-8, 11, "patient2", "doctor", 0],
