@@ -672,7 +672,7 @@ export default function Workspace({ data }: {
                 ? navigate("records")
                 : (setSlotsShown(10), setDialog({ kind: "schedule" }))}>
                       <CalendarDays size={16}/>
-                      {isPatient ? "My Care Records" : "Manage Availability"}
+                      {isPatient ? "My Care Records" : "Manage Unavailability"}
                     </button>
                     <button className="button primary" onClick={() => openBook()}>
                       <Plus size={18}/>
@@ -1241,12 +1241,12 @@ export default function Workspace({ data }: {
                                             ? (dialog.channel === "email"
                                                 ? (dialog.recordType === "invoice" ? "Email Invoice" : "Email Care Record")
                                                 : (dialog.recordType === "invoice" ? "Share Invoice via WhatsApp" : "Share Care Record via WhatsApp"))
-                                            : "Manage Availability"} subtitle={dialog.kind === "book"
+                                            : "Manage Unavailability"} subtitle={dialog.kind === "book"
                 ? (dialog.appointment ? "Choose a new available date and time for this visit." : "Select a patient, choose an available date and time, and confirm your appointment.")
                 : dialog.kind === "user" && dialog.role === "patient"
                     ? "Create a new patient profile to start their care journey."
                     : dialog.kind === "schedule"
-                        ? "Set your available slots so patients can book appointments."
+                        ? "Block times when you cannot take appointments."
                         : dialog.kind === "note" && dialog.note
                             ? "Make changes to this clinical note and save."
                         : dialog.kind === "editStaffUser"
@@ -1401,7 +1401,7 @@ export default function Workspace({ data }: {
                 <div className="time-slot-grid" role="group" aria-label="Available time slots">
                   {chosenDay ? validSlots.length ? validSlots.map((slot) => (<button key={slot.id} type="button" className={selectedSlotId === slot.id ? "selected" : ""} onClick={() => setSelectedSlotId(slot.id)} aria-pressed={selectedSlotId === slot.id}>{time(slot.starts_at)}</button>)) : <p>No available time slots for this date.</p> : <p>Select an available date to see time slots.</p>}
                 </div>
-                <p className="availability-helper">Availability is based on Manage Availability settings.</p>
+                <p className="availability-helper">Appointments run from 9 AM to 7 PM IST. Unavailable and booked times are excluded.</p>
               </div>
               {!dialog.appointment && (<label>
                   Reason for visit <span className="muted">(optional)</span>
@@ -1824,7 +1824,7 @@ export default function Workspace({ data }: {
                     const f = new FormData(e.currentTarget);
                     const hour = String(f.get("hour") || "");
                     if (!hour) { setToast({ ok: false, message: "No times left on this date. Choose a later date." }); return; }
-                    action("slot", {
+                    action("blockTime", {
                         practitionerId: f.get("practitionerId"),
                         startsAt: new Date(String(f.get("date")) + "T" + hour + ":00+05:30").toISOString(),
                     }, false);
@@ -1856,16 +1856,16 @@ export default function Workspace({ data }: {
                 <div className="availability-add-panel">
                   <span className="care-form-icon"><Clock3 size={25}/></span>
                   <div>
-                    <h3>Add Available Slot</h3>
-                    <p>Add a 60-minute slot to your availability.</p>
+                    <h3>Mark Time Unavailable</h3>
+                    <p>Block a 60-minute period from patient bookings.</p>
                   </div>
                   <button className="button primary" disabled={pending || !availableHours.length}>
-                    Add 60-Minute Slot
+                    Block 60 Minutes
                   </button>
                 </div>
               </form>
-              {(() => { const openSlots = data.slots.filter((s) => new Date(s.starts_at).getTime() > Date.now()); return (<>
-                <div className="availability-list-head"><h3 className="spaced">Upcoming Availability</h3><p>Manage or remove your upcoming available slots. Booked slots can&apos;t be removed here.</p></div>
+              {(() => { const openSlots = data.unavailableSlots.filter((s) => new Date(s.starts_at).getTime() > Date.now()); return (<>
+                <div className="availability-list-head"><h3 className="spaced">Upcoming Unavailability</h3><p>Remove a blocked period to make it available for booking again.</p></div>
                 <div className="slot-list">
                   {openSlots.length ? openSlots.slice(0, slotsShown).map((s) => (<div className="slot-row" key={s.id}>
                       <span>
@@ -1877,7 +1877,7 @@ export default function Workspace({ data }: {
                       {s.booked ? <Badge tone="confirmed">Booked</Badge> : <button className="icon-button danger-outline" disabled={pending} onClick={() => setDeleteSlotTarget({ id: s.id, label: `${date(s.starts_at)} · ${time(s.starts_at)}` })}>
                         <span className="sr-only">Remove</span><Trash2 size={16}/>
                       </button>}
-                    </div>)) : <p className="empty-detail-copy">No available slots yet. Add one above.</p>}
+                    </div>)) : <p className="empty-detail-copy">No blocked times. Regular clinic hours are available for booking.</p>}
                 </div>
                 {openSlots.length > slotsShown && <button type="button" className="button secondary full" onClick={() => setSlotsShown(slotsShown + 10)}>Show 10 more ({openSlots.length - slotsShown} remaining)</button>}
               </>); })()}
@@ -1895,11 +1895,11 @@ export default function Workspace({ data }: {
                     <div className="logout-confirmation-icon" aria-hidden="true">
                       <Trash2 size={30}/>
                     </div>
-                    <h2 id="delete-slot-title">Remove this slot?</h2>
-                    <p id="delete-slot-description">{deleteSlotTarget.label} will no longer be available for patients to book.</p>
+                    <h2 id="delete-slot-title">Make this time available?</h2>
+                    <p id="delete-slot-description">{deleteSlotTarget.label} will become available for patients to book.</p>
                     <div className="logout-confirmation-actions">
                       <button type="button" className="logout-cancel" autoFocus onClick={() => setDeleteSlotTarget(null)} disabled={pending}>Cancel</button>
-                      <button type="button" className="logout-confirm" disabled={pending} onClick={() => { const target = deleteSlotTarget; action("deleteSlot", { id: target.id }, false); setDeleteSlotTarget(null); }}>{pending ? "Removing…" : "Remove Slot"}</button>
+                      <button type="button" className="logout-confirm" disabled={pending} onClick={() => { const target = deleteSlotTarget; action("unblockTime", { id: target.id }, false); setDeleteSlotTarget(null); }}>{pending ? "Removing…" : "Unblock Time"}</button>
                     </div>
                   </div>
                 </div>)}

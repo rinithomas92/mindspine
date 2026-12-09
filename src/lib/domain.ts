@@ -1,3 +1,4 @@
+import { resolveBookingSlot } from "./scheduling";
 import { all, one, run, transaction, id, audit, notify } from "./db";
 import { hashPassword } from "./password";
 import type { User, Appointment } from "./types";
@@ -33,10 +34,7 @@ export async function book(user: User, slotId: string, patientId: string, servic
         patientId = user.id;
     authorize(await one("SELECT id FROM users WHERE id=? AND role=? AND active=1", patientId, "patient"), "Patient not found.");
     return await transaction(async () => {
-        const slot = await one<{
-            practitioner_id: string;
-            starts_at: string;
-        }>("SELECT s.* FROM slots s JOIN users u ON u.id=s.practitioner_id WHERE s.id=? AND u.active=1", slotId);
+        const slot = await resolveBookingSlot(slotId);
         authorize(slot, "This appointment slot is no longer available.");
         authorize(user.role !== "practitioner" || slot.practitioner_id === user.id);
         authorize(new Date(slot.starts_at).getTime() > Date.now(), "Choose a future appointment.");
@@ -70,10 +68,7 @@ export async function changeAppointment(user: User, appointmentId: string, actio
                 await run("UPDATE invoices SET status='void' WHERE appointment_id=? AND status='unpaid'", a.id);
             }
             else {
-                const slot = await one<{
-                    practitioner_id: string;
-                    starts_at: string;
-                }>("SELECT * FROM slots WHERE id=?", slotId ?? "");
+                const slot = await resolveBookingSlot(slotId ?? "");
                 authorize(slot && slot.practitioner_id === a.practitioner_id, "Choose a slot with the same practitioner.");
                 authorize(new Date(slot.starts_at).getTime() > Date.now(), "Choose a future slot.");
                 authorize(!await one("SELECT id FROM appointments WHERE status!='cancelled' AND id!=? AND starts_at=? AND (practitioner_id=? OR patient_id=?)", a.id, slot.starts_at, a.practitioner_id, a.patient_id), "This time is already booked.");

@@ -381,7 +381,7 @@ export async function mutate(action: string, payload: unknown): Promise<Result> 
                 });
                 break;
             }
-            case "slot": {
+            case "blockTime": {
                 authorize(user.role !== "patient");
                 const d = z
                     .object({ practitionerId: text, startsAt: z.iso.datetime() })
@@ -391,27 +391,26 @@ export async function mutate(action: string, payload: unknown): Promise<Result> 
                 const time = new Date(d.startsAt);
                 authorize(time.getTime() > Date.now(), "Choose a future time.");
                 authorize(time.getUTCMinutes() === 30 && time.getUTCSeconds() === 0, "Use an hourly clinic slot in India time, such as 10:00.");
-                const existingSlot = await one("SELECT id FROM slots WHERE practitioner_id=? AND starts_at=?", d.practitionerId, d.startsAt);
-                if (existingSlot) {
-                    const hasAppointment = await one("SELECT id FROM appointments WHERE practitioner_id=? AND starts_at=? AND status!='cancelled'", d.practitionerId, d.startsAt);
-                    authorize(false, hasAppointment ? "This time is already booked by a patient appointment." : "A slot already exists for this clinician at this time.");
-                }
-                await run("INSERT INTO slots VALUES (?,?,?)", id("SLT"), d.practitionerId, d.startsAt);
-                await audit(user.id, "schedule.slot_added", d.practitionerId);
+                await transaction(async () => {
+                    authorize(!await one("SELECT id FROM appointments WHERE practitioner_id=? AND starts_at=? AND status!='cancelled'", d.practitionerId, time.toISOString()), "This time has an appointment. Reschedule or cancel it before blocking the time.");
+                    authorize(!await one("SELECT id FROM unavailable_slots WHERE practitioner_id=? AND starts_at=?", d.practitionerId, time.toISOString()), "This time is already marked unavailable.");
+                    await run("INSERT INTO unavailable_slots VALUES (?,?,?)", id("BLK"), d.practitionerId, time.toISOString());
+                    await audit(user.id, "schedule.time_blocked", d.practitionerId);
+                });
                 break;
             }
-            case "deleteSlot": {
+            case "unblockTime": {
                 authorize(user.role !== "patient");
                 const d = z.object({ id: text }).parse(payload);
                 await transaction(async () => {
                     const slot = await one<{
                         practitioner_id: string;
                         starts_at: string;
-                    }>("SELECT * FROM slots WHERE id=?", d.id);
+                    }>("SELECT * FROM unavailable_slots WHERE id=?", d.id);
                     authorize(slot && (user.role === "admin" || slot.practitioner_id === user.id));
                     authorize(!await one("SELECT id FROM appointments WHERE practitioner_id=? AND starts_at=? AND status!='cancelled'", slot.practitioner_id, slot.starts_at), "This slot has an appointment and cannot be removed.");
-                    await run("DELETE FROM slots WHERE id=?", d.id);
-                    await audit(user.id, "schedule.slot_removed", d.id);
+                    await run("DELETE FROM unavailable_slots WHERE id=?", d.id);
+                    await audit(user.id, "schedule.time_unblocked", d.id);
                 });
                 break;
             }
@@ -440,8 +439,8 @@ export async function mutate(action: string, payload: unknown): Promise<Result> 
             appointment: "Appointment updated successfully.",
             editAppointment: "Appointment details updated.",
             deleteAppointment: "Appointment deleted.",
-            slot: "Availability slot added.",
-            deleteSlot: "Availability slot removed.",
+            blockTime: "Time marked unavailable.",
+            unblockTime: "Time is available for booking again.",
             note: "Clinical note saved.",
             physio: "Record saved.",
             progressEntry: "Progress entry saved.",

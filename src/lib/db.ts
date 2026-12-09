@@ -61,6 +61,7 @@ function sqlite() {
   if (!store.sqlite.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'practitioner_logo')) {
     store.sqlite.exec("ALTER TABLE users ADD COLUMN practitioner_logo TEXT NOT NULL DEFAULT ''");
   }
+  store.sqlite.exec("CREATE TABLE IF NOT EXISTS unavailable_slots (id TEXT PRIMARY KEY, practitioner_id TEXT NOT NULL REFERENCES users(id), starts_at TEXT NOT NULL, UNIQUE(practitioner_id,starts_at))");
   return store.sqlite;
 }
 async function locked<T>(fn:()=>Promise<T>):Promise<T> {

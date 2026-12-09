@@ -1,3 +1,4 @@
+import { bookingSlots } from "./scheduling";
 import type {PhysioRecord} from "./physio";
 import { all, audit } from "./db";
 import { settings } from "./domain";
@@ -73,7 +74,8 @@ export async function getAppData(user: User): Promise<AppData> {
             ? await all<User>(`SELECT ${publicUser},'' history FROM users ORDER BY role,name`) : [],
         practitioners: await all<User>(`SELECT ${publicUser},'' history FROM users WHERE role='practitioner' AND active=1 ORDER BY name`),
         notifications: await all<Notification>("SELECT * FROM notifications WHERE user_id=? ORDER BY created_at DESC LIMIT 100", user.id),
-        slots: await all<Slot>(`SELECT s.*,u.name practitioner,EXISTS(SELECT 1 FROM appointments a WHERE a.practitioner_id=s.practitioner_id AND a.starts_at=s.starts_at AND a.status!='cancelled') booked FROM slots s JOIN users u ON u.id=s.practitioner_id WHERE u.active=1 AND s.starts_at>? ${user.role === "practitioner" ? "AND s.practitioner_id=?" : ""} ORDER BY s.starts_at LIMIT 500`, new Date().toISOString(), ...(user.role === "practitioner" ? [user.id] : [])),
+        slots: await bookingSlots(user),
+        unavailableSlots: user.role === "patient" ? [] : await all<Slot>(`SELECT s.*,u.name practitioner,0 booked FROM unavailable_slots s JOIN users u ON u.id=s.practitioner_id WHERE s.starts_at>? ${user.role === "practitioner" ? "AND s.practitioner_id=?" : ""} ORDER BY s.starts_at`, new Date().toISOString(), ...(user.role === "practitioner" ? [user.id] : [])),
         files: user.role === "admin"
             ? []
             : await all<FileRecord>(`SELECT f.id,f.patient_id,f.name,f.mime,f.size,f.created_at,f.appointment_id,f.document_type,f.description,u.name uploaded_by FROM files f JOIN users u ON u.id=f.uploaded_by WHERE ${user.role === "patient" ? "f.patient_id=?" : "f.patient_id IN (SELECT patient_id FROM appointments WHERE practitioner_id=? UNION SELECT patient_id FROM care_links WHERE clinician_id=?)"} ORDER BY f.created_at DESC`, ...user.role === "patient" ? [user.id] : [user.id,user.id]),
