@@ -4,6 +4,7 @@ export function hashPassword(password: string) {
     return salt + ":" + scryptSync(password, salt, 64).toString("hex");
 }
 export function verifyPassword(password: string, stored: string) {
+    if (!/^[a-f0-9]{32}:[a-f0-9]{128}$/.test(stored)) return false;
     const [salt, hash] = stored.split(":");
     const actual = scryptSync(password, salt, 64);
     const expected = Buffer.from(hash, "hex");

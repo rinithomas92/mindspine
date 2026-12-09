@@ -1,4 +1,5 @@
 import type { PhysioRecord } from "@/lib/physio";
+import { patientNote } from '@/lib/note-visibility';
 import { noteCareReport, physioCareReport, renderCareReport, renderInvoiceReport } from "@/lib/care-report";
 import { PDFDocument, StandardFonts, rgb, type PDFPage, type PDFFont } from "pdf-lib";
 import { currentUser } from "@/lib/auth";
@@ -49,7 +50,7 @@ export async function GET(request: Request) {
             !await canAccessPatient(user, n.patient_id) ||
             (user.role === "patient" && !n.published))
             return Response.json({ error: "Report not found." }, { status: 404 });
-        const { bytes } = await renderCareReport(noteCareReport(n), { ...(await settings()), logo: n.practitioner_logo });
+        const { bytes } = await renderCareReport(noteCareReport(user.role === 'patient' ? patientNote(n) : n), { ...(await settings()), logo: n.practitioner_logo });
         await audit(user.id, "report.downloaded", id);
         return new Response(new Uint8Array(bytes), {
             headers: {

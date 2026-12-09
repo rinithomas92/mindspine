@@ -1,0 +1,18 @@
+.field { position: relative; min-width: 0; }
+.field input { width: 100%; padding-right: 36px; cursor: pointer; }
+.icon { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: #4b7f63; pointer-events: none; }
+.popup { position: fixed; inset: auto; margin: 0; max-height: calc(100dvh - 16px); overflow: auto; width: min(310px, 80vw); padding: 16px; border: 1px solid #e2e9df; border-radius: 16px; background: #fffefa; box-shadow: 0 16px 40px #20372430; }
+.calendar { font-family: inherit; min-width: 0; }
+.calendar :global(.mini-calendar-heading) { margin-bottom: 14px; }
+.calendar :global(.mini-calendar-heading h3) { font-size: 16px; }
+.calendar :global(.calendar-day) { width: 100%; border: 0; border-radius: 999px; font-family: inherit; cursor: pointer; background: transparent; }
+.calendar :global(.calendar-day.today) { background: #4b7f63; color: white; }
+.calendar :global(.calendar-day):disabled { opacity: .35; cursor: default; }
+.calendar :global(.calendar-day):enabled:hover { box-shadow: inset 0 0 0 1px #4b7f63; }
+.navigation { display: flex; gap: 4px; }
+.navigation button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 999px; background: #f0f5eb; color: #4b7f63; }
+.navigation button:disabled { opacity: .35; }
+.calendar :global(.availability-days button) { border-radius: 999px !important; font-family: inherit; font-size: 13px; }
+.calendar :global(.availability-days button.selected) { background: #4b7f63 !important; color: #fff !important; border-color: #4b7f63 !important; }
+.calendar :global(.availability-calendar-head strong) { font-size: 16px; color: #15231e; }
+.calendar :global(.calendar-nav button) { border-radius: 999px; color: #4b7f63; background: #f0f5eb; }

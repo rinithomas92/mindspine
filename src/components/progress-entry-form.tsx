@@ -1,4 +1,8 @@
 "use client";
+import DatePicker from "./date-picker";
+import {useEffect as useValidationEffect} from 'react';
+import {useFieldValidation} from './use-field-validation';
+import type {FieldErrors} from '@/lib/field-errors';
 import {useState} from 'react';
 import type {Appointment,ClinicalNote,User} from '@/lib/types';
 import {formTitle,readAssessment} from '@/lib/assessment';
@@ -17,17 +21,20 @@ function Accordion({number,title,children}:{number:number;title:string;children:
  </details>;
 }
 
-export default function ProgressEntryForm({note,patient,appointments,clinicianName='Current clinician',specialty,pending,onSave,onCancel,editIndex}:{
+export default function ProgressEntryForm({note,patient,appointments,clinicianName='Current clinician',specialty,pending,fieldErrors,onSave,onCancel,editIndex}:{
  note: ClinicalNote;
  patient?: User;
  appointments: Appointment[];
  clinicianName?: string;
  specialty?: string;
  pending: boolean;
+ fieldErrors?: FieldErrors;
  onSave: (data: unknown) => void;
  onCancel: () => void;
  editIndex?: number;
 }) {
+ const validation = useFieldValidation();
+ useValidationEffect(()=>{if(fieldErrors) validation.show(fieldErrors);},[fieldErrors]);
  const assessment = readAssessment(note.assessment_json);
  const existing = editIndex !== undefined ? assessment?.progress[editIndex] : undefined;
  const visits = appointments.filter(a => a.patient_id === note.patient_id && a.status !== 'cancelled');
@@ -45,7 +52,9 @@ export default function ProgressEntryForm({note,patient,appointments,clinicianNa
 
  function submit() {
   setTouched(true);
-  if(!entryDate || !hasDetail) return;
+  const errors={...validation.nativeErrors(),...(!entryDate?{date:'Choose an entry date.'}:{}),...(!hasDetail?{subjective:'Add at least one clinical detail.'}:{})};
+  if(Object.keys(errors).length){validation.show(errors);return;}
+  validation.show({});
   onSave({
    noteId: note.id,
    ...(editIndex !== undefined ? {index: editIndex} : {}),
@@ -62,12 +71,12 @@ export default function ProgressEntryForm({note,patient,appointments,clinicianNa
  }
 
  const EntryDetailsFields = <div className="progress-entry-fields-grid">
-  <label><FieldLabel required>Entry Date</FieldLabel><input type="date" required value={entryDate} onChange={e=>setEntryDate(e.target.value)}/></label>
-  <label><FieldLabel>Session / Visit (Optional)</FieldLabel><select value={sessionVisit} onChange={e=>setSessionVisit(e.target.value)}><option value="">No linked visit</option>{visits.map(a=><option key={a.id} value={a.id}>{date(a.starts_at)} · {a.service}</option>)}</select></label>
-  <label><FieldLabel>Entry Type</FieldLabel><select value={entryType} onChange={e=>setEntryType(e.target.value)}>{entryTypes.map(t=><option key={t} value={t}>{t}</option>)}</select></label>
+  <label><FieldLabel required>Entry Date</FieldLabel><DatePicker {...validation.props("date")} name="date" required value={entryDate} onChange={e=>setEntryDate(e.target.value)}/>{validation.error("date")}</label>
+  <label><FieldLabel>Session / Visit (Optional)</FieldLabel><select {...validation.props("sessionVisit")} name="sessionVisit" value={sessionVisit} onChange={e=>setSessionVisit(e.target.value)}><option value="">No linked visit</option>{visits.map(a=><option key={a.id} value={a.id}>{date(a.starts_at)} · {a.service}</option>)}</select>{validation.error("sessionVisit")}</label>
+  <label><FieldLabel>Entry Type</FieldLabel><select {...validation.props("entryType")} name="entryType" value={entryType} onChange={e=>setEntryType(e.target.value)}>{entryTypes.map(t=><option key={t} value={t}>{t}</option>)}</select>{validation.error("entryType")}</label>
  </div>;
 
- return <form className="progress-entry-form" onSubmit={e=>{e.preventDefault();submit();}}>
+ return <form ref={validation.form} noValidate className="progress-entry-form" onSubmit={e=>{e.preventDefault();submit();}}>
   <fieldset disabled={pending}>
    <section className="progress-context-summary">
     <div className="person detail-person"><Avatar name={note.patient} size="large"/><div><h3>{note.patient}</h3><p>{patient ? `${patient.gender||''} ${patient.date_of_birth?('· '+date(patient.date_of_birth, { day: "numeric", month: "short", year: "numeric" })):''}`.trim() : note.patient_id}</p></div></div>
@@ -83,12 +92,12 @@ export default function ProgressEntryForm({note,patient,appointments,clinicianNa
      <h3>Progress Entry Details</h3>
      {EntryDetailsFields}
      <div className="progress-entry-two-col">
-      <label><FieldLabel>Subjective (Patient Report)</FieldLabel><textarea rows={3} placeholder="Enter patient's subjective report, e.g. pain level, symptoms, feedback..." value={subjective} onChange={e=>setSubjective(e.target.value)}/></label>
-      <label><FieldLabel>Objective (Findings)</FieldLabel><textarea rows={3} placeholder="Enter objective findings, e.g. range of motion, strength, functional status..." value={objective} onChange={e=>setObjective(e.target.value)}/></label>
-      <label><FieldLabel>Treatment Provided</FieldLabel><textarea rows={3} placeholder="Enter treatment provided, e.g. manual therapy, exercises, modalities..." value={treatmentProvided} onChange={e=>setTreatmentProvided(e.target.value)}/></label>
-      <label><FieldLabel>Patient Response</FieldLabel><textarea rows={3} placeholder="Enter patient response, e.g. tolerated well, pain reduced, improvements..." value={patientResponse} onChange={e=>setPatientResponse(e.target.value)}/></label>
+      <label><FieldLabel>Subjective (Patient Report)</FieldLabel><textarea {...validation.props("subjective")} rows={3} placeholder="Enter patient's subjective report, e.g. pain level, symptoms, feedback..." value={subjective} onChange={e=>setSubjective(e.target.value)}/>{validation.error("subjective")}</label>
+      <label><FieldLabel>Objective (Findings)</FieldLabel><textarea {...validation.props("objective")} name="objective" rows={3} placeholder="Enter objective findings, e.g. range of motion, strength, functional status..." value={objective} onChange={e=>setObjective(e.target.value)}/>{validation.error("objective")}</label>
+      <label><FieldLabel>Treatment Provided</FieldLabel><textarea {...validation.props("treatmentProvided")} name="treatmentProvided" rows={3} placeholder="Enter treatment provided, e.g. manual therapy, exercises, modalities..." value={treatmentProvided} onChange={e=>setTreatmentProvided(e.target.value)}/>{validation.error("treatmentProvided")}</label>
+      <label><FieldLabel>Patient Response</FieldLabel><textarea {...validation.props("patientResponse")} name="patientResponse" rows={3} placeholder="Enter patient response, e.g. tolerated well, pain reduced, improvements..." value={patientResponse} onChange={e=>setPatientResponse(e.target.value)}/>{validation.error("patientResponse")}</label>
      </div>
-     <label className="progress-entry-plan"><FieldLabel>Plan for Next Visit</FieldLabel><textarea rows={3} placeholder="Enter plan for next session, e.g. continue exercises, progress intensity..." value={planNextVisit} onChange={e=>setPlanNextVisit(e.target.value)}/></label>
+     <label className="progress-entry-plan"><FieldLabel>Plan for Next Visit</FieldLabel><textarea {...validation.props("planNextVisit")} name="planNextVisit" rows={3} placeholder="Enter plan for next session, e.g. continue exercises, progress intensity..." value={planNextVisit} onChange={e=>setPlanNextVisit(e.target.value)}/>{validation.error("planNextVisit")}</label>
      {touched && !hasDetail && <p className="form-error">Add at least one clinical detail (Subjective, Objective, Treatment Provided, Patient Response or Plan).</p>}
     </section>
    </div>
@@ -96,11 +105,11 @@ export default function ProgressEntryForm({note,patient,appointments,clinicianNa
    <div className="clinical-compact-only">
     <div className="clinical-accordion-stack">
      <Accordion number={1} title="Entry Details">{EntryDetailsFields}</Accordion>
-     <Accordion number={2} title="Subjective (Patient Report)"><textarea rows={3} placeholder="Enter patient's subjective report..." value={subjective} onChange={e=>setSubjective(e.target.value)}/></Accordion>
-     <Accordion number={3} title="Objective (Findings)"><textarea rows={3} placeholder="Enter objective findings..." value={objective} onChange={e=>setObjective(e.target.value)}/></Accordion>
-     <Accordion number={4} title="Treatment Provided"><textarea rows={3} placeholder="Enter treatment provided..." value={treatmentProvided} onChange={e=>setTreatmentProvided(e.target.value)}/></Accordion>
-     <Accordion number={5} title="Patient Response"><textarea rows={3} placeholder="Enter patient response..." value={patientResponse} onChange={e=>setPatientResponse(e.target.value)}/></Accordion>
-     <Accordion number={6} title="Plan for Next Visit"><textarea rows={3} placeholder="Enter plan for next session..." value={planNextVisit} onChange={e=>setPlanNextVisit(e.target.value)}/></Accordion>
+     <Accordion number={2} title="Subjective (Patient Report)"><textarea {...validation.props("subjective")} rows={3} placeholder="Enter patient's subjective report..." value={subjective} onChange={e=>setSubjective(e.target.value)}/></Accordion>
+     <Accordion number={3} title="Objective (Findings)"><textarea {...validation.props("objective")} name="objective" rows={3} placeholder="Enter objective findings..." value={objective} onChange={e=>setObjective(e.target.value)}/></Accordion>
+     <Accordion number={4} title="Treatment Provided"><textarea {...validation.props("treatmentProvided")} name="treatmentProvided" rows={3} placeholder="Enter treatment provided..." value={treatmentProvided} onChange={e=>setTreatmentProvided(e.target.value)}/></Accordion>
+     <Accordion number={5} title="Patient Response"><textarea {...validation.props("patientResponse")} name="patientResponse" rows={3} placeholder="Enter patient response..." value={patientResponse} onChange={e=>setPatientResponse(e.target.value)}/></Accordion>
+     <Accordion number={6} title="Plan for Next Visit"><textarea {...validation.props("planNextVisit")} name="planNextVisit" rows={3} placeholder="Enter plan for next session..." value={planNextVisit} onChange={e=>setPlanNextVisit(e.target.value)}/></Accordion>
     </div>
     {touched && !hasDetail && <p className="form-error">Add at least one clinical detail (Subjective, Objective, Treatment Provided, Patient Response or Plan).</p>}
    </div>

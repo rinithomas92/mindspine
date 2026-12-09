@@ -1,4 +1,5 @@
 "use client";
+import {useFieldValidation} from './use-field-validation';
 import {useMemo, useRef, useState} from 'react';
 import {Search, Upload, FileText, X as XIcon, ChevronRight} from 'lucide-react';
 import {date, time, Avatar} from "./ui";
@@ -31,6 +32,7 @@ export default function UploadDocumentForm({patients,appointments = [],patientCo
  const [dragOver,setDragOver] = useState(false);
  const [pending,setPending] = useState(false);
  const [error,setError] = useState('');
+ const validation = useFieldValidation();
  const inputRef = useRef<HTMLInputElement>(null);
  const submittingRef = useRef(false);
 
@@ -39,14 +41,15 @@ export default function UploadDocumentForm({patients,appointments = [],patientCo
   setError('');
   if (!ACCEPTED_TYPES.has(f.type)) {
    setFile(null);
-   setError('Only PDF, JPG, and PNG files are supported.');
+   validation.show({file:'Only PDF, JPG, and PNG files are supported.'});
    return;
   }
   if (f.size > MAX_SIZE) {
    setFile(null);
-   setError('Choose a file up to 5 MB.');
+   validation.show({file:'Choose a file up to 5 MB.'});
    return;
   }
+  validation.clear("file");
   setFile(f);
  }
 
@@ -57,10 +60,10 @@ export default function UploadDocumentForm({patients,appointments = [],patientCo
  async function submit() {
   if (submittingRef.current) return;
   setError('');
-  if (!patientId) { setError('Select a patient.'); return; }
-  if (documentType === "Other" && !otherType.trim()) { setError('Enter the document type.'); return; }
-  if (!file) { setError('Choose a file to upload.'); return; }
-  if (file.size > MAX_SIZE) { setError('Choose a file up to 5 MB.'); return; }
+  if (!patientId) { validation.show({patientId:'Select a patient.'}); return; }
+  if (documentType === "Other" && !otherType.trim()) { validation.show({documentType:'Enter the document type.'}); return; }
+  if (!file) { validation.show({file:'Choose a file to upload.'}); return; }
+  if (file.size > MAX_SIZE) { validation.show({file:'Choose a file up to 5 MB.'}); return; }
   submittingRef.current = true;
   setPending(true);
   try {
@@ -72,7 +75,7 @@ export default function UploadDocumentForm({patients,appointments = [],patientCo
    form.set("description", description);
    const result = await fetch('/api/files', { method: 'POST', body: form });
    const body = await result.json();
-   if (!result.ok) { setError(body.error || 'Unable to upload this document.'); submittingRef.current = false; setPending(false); return; }
+   if (!result.ok) { if(body.fieldErrors) validation.show(body.fieldErrors); else setError(body.error || 'Unable to upload this document.'); submittingRef.current = false; setPending(false); return; }
    onDone();
   } catch {
    setError('Unable to upload this document. Check your connection and try again.');
@@ -81,10 +84,11 @@ export default function UploadDocumentForm({patients,appointments = [],patientCo
   }
  }
 
- return <form className="upload-document-form" onSubmit={e => { e.preventDefault(); submit(); }}>
+ return <form ref={validation.form} className="upload-document-form" onSubmit={e => { e.preventDefault(); submit(); }}>
   <fieldset disabled={pending}>
    <label className="upload-select-field patient-search-field"><span className="field-label-text">Patient <span className="required-mark" aria-hidden="true">*</span></span>
-    <div className="patient-search-wrap"><Search size={16}/><input type="search" value={patientQuery} autoComplete="off" placeholder="Search and select a patient..." aria-label="Patient" role="combobox" aria-expanded={!!patientQuery.trim() && !patientId} onChange={e => { setPatientQuery(e.target.value); if (patientId) { setPatientId(""); setAppointmentId(""); } }}/></div>
+    <div className="patient-search-wrap"><Search size={16}/><input {...validation.props("patientId")} type="search" value={patientQuery} autoComplete="off" placeholder="Search and select a patient..." aria-label="Patient" role="combobox" aria-expanded={!!patientQuery.trim() && !patientId} onChange={e => { setPatientQuery(e.target.value); if (patientId) { setPatientId(""); setAppointmentId(""); } }}/></div>
+    {validation.error("patientId")}
     {patientQuery.trim() && !patientId && <div className="patient-options" role="listbox">
      {patientMatches.map(p => <button key={p.id} type="button" role="option" onClick={() => { setPatientId(p.id); setPatientQuery(p.name); setAppointmentId(""); }}><Avatar name={p.name}/><span><strong>{p.name}</strong><small>{patientCode(p)}</small></span><ChevronRight size={16}/></button>)}
      {!patientMatches.length && <p>No matching patients found.</p>}
@@ -92,10 +96,11 @@ export default function UploadDocumentForm({patients,appointments = [],patientCo
    </label>
 
    <label className="upload-select-field"><span className="field-label-text">Linked Visit <span className="muted">(Optional)</span></span>
-    <span className="upload-select-wrap no-icon"><select value={appointmentId} onChange={e => setAppointmentId(e.target.value)}>
+    <span className="upload-select-wrap no-icon"><select {...validation.props("appointmentId")} value={appointmentId} onChange={e => setAppointmentId(e.target.value)}>
      <option value="">No linked appointment</option>
      {linkedVisits.map(visit => <option key={visit.id} value={visit.id}>{visit.service} - {date(visit.starts_at, { day: "2-digit", month: "short", year: "numeric" })}, {time(visit.starts_at)}</option>)}
     </select></span>
+    {validation.error("appointmentId")}
    </label>
 
    <label className="upload-select-field"><span className="field-label-text">Document Type <span className="required-mark" aria-hidden="true">*</span></span>
@@ -110,7 +115,8 @@ export default function UploadDocumentForm({patients,appointments = [],patientCo
    </label>
 
    {documentType === "Other" && <label className="upload-select-field"><span className="field-label-text">Specify Document Type <span className="required-mark" aria-hidden="true">*</span></span>
-    <input type="text" maxLength={60} className="upload-other-type-input" placeholder="Enter the document type..." value={otherType} onChange={e => setOtherType(e.target.value)}/>
+    <input {...validation.props("documentType")} type="text" maxLength={60} className="upload-other-type-input" placeholder="Enter the document type..." value={otherType} onChange={e => setOtherType(e.target.value)}/>
+    {validation.error("documentType")}
    </label>}
 
    <label className="upload-file-label"><span className="field-label-text">File Upload <span className="required-mark" aria-hidden="true">*</span></span></label>
@@ -123,6 +129,7 @@ export default function UploadDocumentForm({patients,appointments = [],patientCo
     role="button"
     tabIndex={0}
     aria-label="Upload a file"
+    {...validation.props("file")}
     onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); inputRef.current?.click(); } }}
    >
     <input ref={inputRef} type="file" accept={ACCEPT} hidden onChange={e => pickFile(e.target.files?.[0])}/>
@@ -130,6 +137,7 @@ export default function UploadDocumentForm({patients,appointments = [],patientCo
     <strong>Drag and drop a file here</strong>
     <span>or click to browse</span>
     <small>Supports PDF, JPG, PNG (Max 5 MB)</small>
+    {validation.error("file")}
    </div>
 
    <label className="upload-description-field"><span className="field-label-text">Description <span className="muted">(Optional)</span></span>

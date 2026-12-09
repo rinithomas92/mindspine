@@ -1,4 +1,6 @@
 "use client";
+import {useFieldValidation} from './use-field-validation';
+import {collectFieldErrors} from '@/lib/field-errors';
 
 import Image from "next/image";
 import { useState, useTransition } from "react";
@@ -115,13 +117,16 @@ export default function Login() {
   const [help, setHelp] = useState(false);
   const [pending, start] = useTransition();
   const router = useRouter();
+  const validation = useFieldValidation();
   const workspace = workspaceConfig[portal];
 
   function submit() {
     setError("");
     const input = authInput.safeParse({ email, password, name, register, portal });
     if (!input.success) {
-      setError(input.error.issues[0]?.message || "Check your details.");
+      const fields = collectFieldErrors(input.error.issues);
+      validation.show(fields);
+      if (!Object.keys(fields).length) setError(input.error.issues[0]?.message || "Check your details.");
       return;
     }
     start(async () => {
@@ -135,7 +140,8 @@ export default function Login() {
           }
           router.refresh();
         }
-        else setError(result.message);
+        else if (result.fieldErrors) validation.show(result.fieldErrors);
+        else { validation.show({}); setError(result.message); }
       } catch {
         setError("We couldn’t connect. Please check your connection and try again.");
       }
@@ -238,7 +244,7 @@ export default function Login() {
             </fieldset>
           )}
 
-          <form onSubmit={(event) => { event.preventDefault(); submit(); }} className="ms-auth-form" aria-busy={pending}>
+          <form ref={validation.form} noValidate onSubmit={(event) => { event.preventDefault(); if(!pending) submit(); }} className="ms-auth-form" aria-busy={pending}>
             <fieldset disabled={pending}>
               {register && (
                 <>
@@ -258,17 +264,20 @@ export default function Login() {
                   </div>
                   <div className="ms-field">
                     <label htmlFor="auth-name">Full Name</label>
-                    <div className="ms-input-wrap"><UserRound size={18} /><input id="auth-name" name="name" autoComplete="name" placeholder="Your full name" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} /></div>
+                    <div className="ms-input-wrap"><UserRound size={18} /><input {...validation.props('name')} id="auth-name" name="name" autoComplete="name" placeholder="Your full name" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} /></div>
+                {validation.error('name')}
                   </div>
                 </>
               )}
               <div className="ms-field">
-                <label htmlFor="auth-email">Email Address</label>
-                <div className="ms-input-wrap"><Mail size={18} /><input id="auth-email" name="email" type="email" autoComplete="email" placeholder="you@example.com" required maxLength={200} value={email} onChange={(e) => { setEmail(e.target.value); setError(""); }} /></div>
+                <label htmlFor="auth-email">{register ? "Email Address" : "Email or phone number"}</label>
+                <div className="ms-input-wrap"><Mail size={18} /><input {...validation.props('email')} id="auth-email" name="email" type={register ? "email" : "text"} autoComplete="username" placeholder="you@example.com" required maxLength={200} value={email} onChange={(e) => { setEmail(e.target.value); setError(""); }} /></div>
+                {validation.error('email')}
               </div>
               <div className="ms-field">
                 <div className="ms-label-row"><label htmlFor="auth-password">Password</label>{!register && <button type="button" className="ms-text-button" aria-expanded={help} aria-controls="account-help" onClick={() => setHelp(!help)}>Need Help Signing In?</button>}</div>
-                <div className="ms-input-wrap"><LockKeyhole size={18} /><input id="auth-password" name="password" type={visible ? "text" : "password"} autoComplete={register ? "new-password" : "current-password"} placeholder={register ? "Create a password" : "Enter your password"} required minLength={register ? 8 : 1} maxLength={15} value={password} onChange={(e) => { setPassword(e.target.value); setError(""); }} onKeyUp={(e) => setCapsLock(e.getModifierState("CapsLock"))} onBlur={() => setCapsLock(false)} aria-describedby={register ? "password-guidance" : undefined} /><button type="button" className="ms-password-toggle" aria-label={visible ? "Hide password" : "Show password"} aria-pressed={visible} onClick={() => setVisible(!visible)}>{visible ? <EyeOff size={18} /> : <Eye size={18} />}</button></div>
+                <div className="ms-input-wrap"><LockKeyhole size={18} /><input {...validation.props('password')} id="auth-password" name="password" type={visible ? "text" : "password"} autoComplete={register ? "new-password" : "current-password"} placeholder={register ? "Create a password" : "Enter your password"} required minLength={register ? 8 : 1} maxLength={15} value={password} onChange={(e) => { setPassword(e.target.value); setError(""); }} onKeyUp={(e) => setCapsLock(e.getModifierState("CapsLock"))} onBlur={() => setCapsLock(false)} aria-describedby={validation.props('password')['aria-describedby'] ?? (register ? 'password-guidance' : undefined)} /><button type="button" className="ms-password-toggle" aria-label={visible ? "Hide password" : "Show password"} aria-pressed={visible} onClick={() => setVisible(!visible)}>{visible ? <EyeOff size={18} /> : <Eye size={18} />}</button></div>
+                {validation.error('password')}
                 {register && <p className="ms-field-hint" id="password-guidance">Use at least 8 characters, including letters and numbers.</p>}
                 {capsLock && <p className="ms-field-hint" role="status">Caps Lock is on.</p>}
               </div>

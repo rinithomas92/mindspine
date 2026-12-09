@@ -19,6 +19,8 @@ The setup creates or activates only this local demo account. It adds no patients
 The system Node installation is version 18. Use the included wrapper, which selects the available bundled Node 24 runtime:
 
 ```powershell
+powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 install
+powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 demo
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 dev
 ```
 
@@ -64,6 +66,7 @@ npm start
 - Staff can override the patient notice window. Staff changes are audited.
 - A clinician gains record access through a patient appointment relationship or by registering that new patient. The Add patient action is available across all admin and clinician modules. Administrators have operational and billing access, not clinical record access.
 - Clinical amendments are new records; an original note is not silently overwritten. Patient uploads are not enabled.
+- Progress entries are shared with patients only when **Visible to the patient** is explicitly enabled. Entries without a visibility setting remain private, including in patient PDF and Excel exports.
 - Uploaded files are available to the patient and their authorized care team. Individual document release controls are a future extension.
 
 ## Connections and production work remaining
@@ -96,6 +99,8 @@ deliverables/            Source BRD
 ```
 
 ## Verification
+
+Dependency audit after upgrading Next.js to 16.5.0 and Zod to 4.6.7: no high or critical findings; six moderate findings remain in ExcelJS's transitive `glob` dependency chain. The [glob advisory](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g) concerns filesystem glob exclusions. The application exports workbook buffers and does not request filesystem globbing. A compatible upstream dependency update is still needed; do not apply npm's proposed downgrade to ExcelJS 0.3.0 or force a new major glob API into its legacy consumers.
 
 The core tests check booking collisions, patient impersonation prevention, transactional invoice creation, cancellation policies, rescheduling, paid invoice preservation, access isolation, password hashing, rate limiting, and React-compatible record serialization.
 

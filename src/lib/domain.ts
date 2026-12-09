@@ -1,13 +1,12 @@
 import { resolveBookingSlot } from "./scheduling";
 import { all, one, run, transaction, id, audit, notify } from "./db";
 import { hashPassword } from "./password";
+import { phoneInput, normalizePhone } from './phone';
+import {resolveService} from './services';
+import {FieldError} from './field-errors';
+import {initialPassword} from './patient-input';
 import type { User, Appointment } from "./types";
-export const SERVICES = [
-    { name: "Physiotherapy session", amount: 100000, duration: 60 },
-    { name: "Initial consultation", amount: 150000, duration: 60 },
-    { name: "Chiropractic adjustment", amount: 100000, duration: 60 },
-    { name: "Progress review", amount: 80000, duration: 60 },
-];
+export {SERVICES} from './services';
 export function authorize(condition: unknown, message = "You do not have permission for this action."): asserts condition {
     if (!condition)
         throw new Error(message);
@@ -28,19 +27,20 @@ export async function appointmentFor(user: User, appointmentId: string) {
     return a;
 }
 export async function book(user: User, slotId: string, patientId: string, serviceName: string, reason: string) {
-    const service = SERVICES.find((s) => s.name === serviceName);
-    authorize(service, "Select a valid service.");
     if (user.role === "patient")
         patientId = user.id;
-    authorize(await one("SELECT id FROM users WHERE id=? AND role=? AND active=1", patientId, "patient"), "Patient not found.");
+    if (!await one("SELECT id FROM users WHERE id=? AND role=? AND active=1", patientId, "patient")) throw new FieldError("patientId","Select an active patient.");
     return await transaction(async () => {
-        const slot = await resolveBookingSlot(slotId);
-        authorize(slot, "This appointment slot is no longer available.");
+        const slot = await resolveBookingSlot(slotId ?? "");
+        if (!(slot)) throw new FieldError("slotId", "This appointment slot is no longer available.");
+        const service = await resolveService(slot.practitioner_id,serviceName);
         authorize(user.role !== "practitioner" || slot.practitioner_id === user.id);
-        authorize(new Date(slot.starts_at).getTime() > Date.now(), "Choose a future appointment.");
-        authorize(!await one("SELECT id FROM appointments WHERE status!='cancelled' AND ((practitioner_id=? AND starts_at=?) OR (patient_id=? AND starts_at=?))", slot.practitioner_id, slot.starts_at, patientId, slot.starts_at), "This time is already booked. Please select another slot.");
+        if (!(new Date(slot.starts_at).getTime() > Date.now())) throw new FieldError("slotId", "Choose a future appointment.");
+        const slotEnd = new Date(slot.starts_at).getTime() + slot.duration_minutes * 60000;
+        const conflicts = await all<{ starts_at: string; duration_minutes: number }>("SELECT starts_at,duration_minutes FROM appointments WHERE status!='cancelled' AND (practitioner_id=? OR patient_id=?)", slot.practitioner_id, patientId);
+        if (conflicts.some((a) => new Date(a.starts_at).getTime() < slotEnd && new Date(a.starts_at).getTime() + a.duration_minutes * 60000 > new Date(slot.starts_at).getTime())) throw new FieldError("slotId", "This time is already booked or overlaps an existing appointment. Please select another slot.");
         const appointmentId = id("APT");
-        await run("INSERT INTO appointments(id,patient_id,practitioner_id,starts_at,service,reason,amount) VALUES (?,?,?,?,?,?,?)", appointmentId, patientId, slot.practitioner_id, slot.starts_at, service.name, reason, service.amount);
+        await run("INSERT INTO appointments(id,patient_id,practitioner_id,starts_at,duration_minutes,service,reason,amount) VALUES (?,?,?,?,?,?,?,?)", appointmentId, patientId, slot.practitioner_id, slot.starts_at, slot.duration_minutes, service.name, reason, service.amount);
         await run("INSERT INTO invoices(id,patient_id,appointment_id,amount) VALUES (?,?,?,?)", id("INV"), patientId, appointmentId, service.amount);
         await notify(patientId, "Appointment confirmed", `Your ${service.name.toLowerCase()} is booked. Payment can be made at the clinic.`);
         await notify(slot.practitioner_id, "New appointment", `A ${service.name.toLowerCase()} has been added to your schedule.`);
@@ -69,10 +69,12 @@ export async function changeAppointment(user: User, appointmentId: string, actio
             }
             else {
                 const slot = await resolveBookingSlot(slotId ?? "");
-                authorize(slot && slot.practitioner_id === a.practitioner_id, "Choose a slot with the same practitioner.");
-                authorize(new Date(slot.starts_at).getTime() > Date.now(), "Choose a future slot.");
-                authorize(!await one("SELECT id FROM appointments WHERE status!='cancelled' AND id!=? AND starts_at=? AND (practitioner_id=? OR patient_id=?)", a.id, slot.starts_at, a.practitioner_id, a.patient_id), "This time is already booked.");
-                await run("UPDATE appointments SET starts_at=?,status='confirmed',updated_at=CURRENT_TIMESTAMP WHERE id=?", slot.starts_at, a.id);
+                if (!(slot && slot.practitioner_id === a.practitioner_id)) throw new FieldError("slotId", "Choose a slot with the same practitioner.");
+                if (!(new Date(slot.starts_at).getTime() > Date.now())) throw new FieldError("slotId", "Choose a future slot.");
+                const slotEnd = new Date(slot.starts_at).getTime() + slot.duration_minutes * 60000;
+                const conflicts = await all<{ starts_at: string; duration_minutes: number }>("SELECT starts_at,duration_minutes FROM appointments WHERE status!='cancelled' AND id!=? AND (practitioner_id=? OR patient_id=?)", a.id, a.practitioner_id, a.patient_id);
+                if (conflicts.some((x) => new Date(x.starts_at).getTime() < slotEnd && new Date(x.starts_at).getTime() + x.duration_minutes * 60000 > new Date(slot.starts_at).getTime())) throw new FieldError("slotId", "This time overlaps an existing appointment.");
+                await run("UPDATE appointments SET starts_at=?,duration_minutes=?,status='confirmed',updated_at=CURRENT_TIMESTAMP WHERE id=?", slot.starts_at, slot.duration_minutes, a.id);
                 if (a.status === "cancelled")
                     await run("UPDATE invoices SET status='unpaid' WHERE appointment_id=? AND status='void'", a.id);
             }
@@ -91,8 +93,7 @@ export async function editAppointmentDetails(user: User, appointmentId: string, 
         authorize(user.role !== "patient", "Only clinic staff can edit appointment details.");
         const a = await appointmentFor(user, appointmentId);
         authorize(a.status === "confirmed", "Only confirmed appointments can be edited.");
-        const service = SERVICES.find((s) => s.name === serviceName);
-        authorize(service, "Select a valid appointment type.");
+        const service = serviceName === a.service ? {name:a.service,amount:a.amount} : await resolveService(a.practitioner_id,serviceName);
         await run("UPDATE appointments SET service=?,reason=?,amount=?,updated_at=CURRENT_TIMESTAMP WHERE id=?", service.name, reason, service.amount, a.id);
         await run("UPDATE invoices SET amount=? WHERE appointment_id=? AND status='unpaid'", service.amount, a.id);
         await notify(a.patient_id, "Appointment updated", "Details for your upcoming appointment have been updated by the clinic.");
@@ -140,16 +141,23 @@ export async function settings() {
     return values;
 }
 
-export async function createManagedUser(actor: User, d: {name:string;email:string;role:'patient'|'psychologist'|'physiotherapist'|'admin';password:string;phone:string;date_of_birth?:string;gender?:string;referral_source?:string;avatar?:string;practitioner_logo?:string}) {
+export async function createManagedUser(actor: User, d: {name:string;email:string;role:'patient'|'psychologist'|'physiotherapist'|'admin';password:string;portalAccess?:boolean;phone:string;date_of_birth?:string;gender?:string;referral_source?:string;avatar?:string;practitioner_logo?:string}) {
+    if (d.role === 'patient') d = {...d, phone: phoneInput.parse(d.phone)};
+    else authorize(d.email, 'Email is required for staff accounts.');
+    if (d.role !== 'patient' || d.portalAccess) initialPassword.parse(d.password);
     authorize(actor.role === 'admin' || (actor.role === 'practitioner' && d.role === 'patient'), 'Only administrators can add staff. Clinicians may add patients.');
     return transaction(async () => {
+        if (d.phone) {
+            const contacts = await all<{phone:string}>("SELECT phone FROM users WHERE phone<>'' AND role=?", d.role === 'patient' ? 'patient' : d.role === 'admin' ? 'admin' : 'practitioner');
+            if (contacts.some(contact => normalizePhone(contact.phone) === d.phone)) throw new FieldError('phone', 'This phone number is already registered.');
+        }
         const existing=await one<{active:number}>('SELECT active FROM users WHERE email=?', d.email);
-        authorize(!existing, existing && existing.active===0
+        if (existing) throw new FieldError('email', existing.active===0
             ? 'This email belongs to a previously removed account. Contact an administrator to reactivate it instead of creating a new one.'
             : 'This email is already registered. Contact an administrator to manage the existing account.');
         const userId=id('USR');
         const clinical=['psychologist','physiotherapist'].includes(d.role);
-        await run('INSERT INTO users(id,name,email,role,password,phone,date_of_birth,gender,referral_source,specialty,avatar,practitioner_logo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',userId,d.name,d.email,clinical?'practitioner':d.role,hashPassword(d.password),d.phone,d.date_of_birth ?? '',d.gender ?? '',d.referral_source ?? '',clinical?d.role:'',d.avatar ?? '',clinical ? (d.practitioner_logo ?? '') : '');
+        await run('INSERT INTO users(id,name,email,role,password,phone,date_of_birth,gender,referral_source,specialty,avatar,practitioner_logo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',userId,d.name,d.email || null,clinical?'practitioner':d.role,(d.role === 'patient' && !d.portalAccess ? '!portal-disabled' : hashPassword(d.password)),d.phone,d.date_of_birth ?? '',d.gender ?? '',d.referral_source ?? '',clinical?d.role:'',d.avatar ?? '',clinical ? (d.practitioner_logo ?? '') : '');
         if(actor.role==='practitioner')await run('INSERT INTO care_links(patient_id,clinician_id) VALUES (?,?)',userId,actor.id);
         await audit(actor.id,'user.created',userId);
         return userId;

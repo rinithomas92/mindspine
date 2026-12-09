@@ -1,4 +1,9 @@
 import {initializeDatabase,closeDatabase} from '../src/lib/db';
-await initializeDatabase();
-console.log('Database schema initialized successfully.');
-await closeDatabase();
+import {verifyDatabaseSchema} from '../src/lib/schema-check';
+try {
+  await initializeDatabase();
+  await verifyDatabaseSchema();
+  console.log('Database schema migrated and verified successfully.');
+} finally {
+  await closeDatabase();
+}

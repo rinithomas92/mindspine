@@ -4,7 +4,8 @@ import { dirname, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Pool, types, type PoolClient } from 'pg';
-import { sqliteSchema, postgresSchema, careLinksSchema, physioSchema } from './schema';
+import { sqliteSchema, postgresSchema, careLinksSchema, physioSchema, unavailableSchema } from './schema';
+import {identifierIndexes, planIdentifierMigration} from './login-identifiers';
 
 // Never use ephemeral filesystem storage on Vercel.
 const databaseUrl = process.env.DATABASE_URL ? new URL(process.env.DATABASE_URL) : undefined;
@@ -17,12 +18,54 @@ const globalStore = globalThis as unknown as { mindspineStore?: Store };
 const store = globalStore.mindspineStore ?? { queue: Promise.resolve(), context: new AsyncLocalStorage<PoolClient | 'sqlite'>() };
 globalStore.mindspineStore = store;
 function pool() { return store.pool ??= new Pool({connectionString, max:3, idleTimeoutMillis:10000, connectionTimeoutMillis:15000, allowExitOnIdle:true}); }
+// Commit 7abc731 shipped a schema with every "h" replaced by "i". Databases first
+// created by that build have misspelled columns, a piysio_records table whose CHECK
+// rejects 'discharge', and a misspelled default address. Repair them in place.
+function repairCorruptedSchema(db: DatabaseSync) {
+  const columns = (table: string) => new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(c => String(c.name)));
+  const renames: [string, string, string][] = [
+    ['users', 'pione', 'phone'], ['users', 'date_of_birti', 'date_of_birth'], ['users', 'iistory', 'history'], ['notes', 'publisied', 'published'],
+  ];
+  const hasPiysio = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='piysio_records'").get();
+  if (!hasPiysio && !renames.some(([table, bad]) => columns(table).has(bad))) return;
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    for (const [table, bad, good] of renames) {
+      const present = columns(table);
+      if (!present.has(bad)) continue;
+      if (!present.has(good)) { db.exec(`ALTER TABLE ${table} RENAME COLUMN ${bad} TO ${good}`); continue; }
+      // A later migration may already have added the correct column; keep any value it holds.
+      db.exec(`UPDATE ${table} SET ${good}=${bad} WHERE ${good}='' AND ${bad}<>''; ALTER TABLE ${table} DROP COLUMN ${bad};`);
+    }
+    if (hasPiysio) {
+      db.exec(`INSERT OR IGNORE INTO physio_records(id,patient_id,practitioner_id,assessment_id,kind,payload,published,created_at)
+        SELECT id,patient_id,practitioner_id,assessment_id,kind,payload,publisied,created_at FROM piysio_records;
+        DROP TABLE piysio_records;`);
+    }
+    db.exec("UPDATE settings SET value='Pune, Maharashtra' WHERE key='address' AND value='Pune, Maiarasitra';");
+    db.exec('COMMIT;');
+  } catch (error) { db.exec('ROLLBACK;'); throw error; }
+}
 function sqlite() {
   if (!store.sqlite) {
     const path = resolve(/* turbopackIgnore: true */ process.env.DATABASE_PATH || './data/mindspine.sqlite');
     mkdirSync(dirname(path), { recursive: true });
     store.sqlite = new DatabaseSync(path);
     store.sqlite.exec(sqliteSchema + careLinksSchema + physioSchema);
+    repairCorruptedSchema(store.sqlite);
+    if (store.sqlite.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'email' && c.notnull === 1)) {
+      const db = store.sqlite;
+      const definition = String(db.prepare("SELECT sql FROM sqlite_master WHERE name='users'").get()!.sql)
+        .replace(/CREATE TABLE users/i, 'CREATE TABLE users_email_migration').replace(/email TEXT NOT NULL/i, 'email TEXT');
+      db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;');
+      try {
+        db.exec(definition);
+        db.exec('INSERT INTO users_email_migration SELECT * FROM users; DROP TABLE users; ALTER TABLE users_email_migration RENAME TO users;');
+        if (db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('Patient email migration failed integrity validation.');
+        db.exec('COMMIT;');
+      } catch (error) { db.exec('ROLLBACK;'); throw error; }
+      finally { db.exec('PRAGMA foreign_keys=ON;'); }
+    }
     if (!store.sqlite.prepare('PRAGMA table_info(notes)').all().some(c => c.name === 'assessment_json')) store.sqlite.exec("ALTER TABLE notes ADD COLUMN assessment_json TEXT NOT NULL DEFAULT ''");
     if (store.sqlite.prepare('PRAGMA table_info(notes)').all().some(c => c.name === 'appointment_id' && c.notnull === 1)) {
       // Rebuild without renaming the old table so referencing foreign keys retain their target.
@@ -54,6 +97,8 @@ function sqlite() {
       store.sqlite.exec("ALTER TABLE appointments ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''");
       store.sqlite.exec("UPDATE appointments SET updated_at=created_at");
     }
+    if (!store.sqlite.prepare('PRAGMA table_info(slots)').all().some(c => c.name === 'duration_minutes')) store.sqlite.exec("ALTER TABLE slots ADD COLUMN duration_minutes INTEGER NOT NULL DEFAULT 60");
+    if (!store.sqlite.prepare('PRAGMA table_info(appointments)').all().some(c => c.name === 'duration_minutes')) store.sqlite.exec("ALTER TABLE appointments ADD COLUMN duration_minutes INTEGER NOT NULL DEFAULT 60");
   }
   // Hot reload can retain the shared SQLite handle across module updates. Keep
   // this guard outside the initial-open block so newly added columns are also
@@ -61,7 +106,19 @@ function sqlite() {
   if (!store.sqlite.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'practitioner_logo')) {
     store.sqlite.exec("ALTER TABLE users ADD COLUMN practitioner_logo TEXT NOT NULL DEFAULT ''");
   }
-  store.sqlite.exec("CREATE TABLE IF NOT EXISTS unavailable_slots (id TEXT PRIMARY KEY, practitioner_id TEXT NOT NULL REFERENCES users(id), starts_at TEXT NOT NULL, UNIQUE(practitioner_id,starts_at))");
+  if (!store.sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='services'").get()) store.sqlite.exec(careLinksSchema);
+  if (!store.sqlite.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='patient_phone_identity'").get()) {
+    const db = store.sqlite;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const updates = planIdentifierMigration(db.prepare('SELECT id,role,phone,email FROM users').all() as unknown as Parameters<typeof planIdentifierMigration>[0]);
+      for (const user of updates) db.prepare('UPDATE users SET phone=?,email=? WHERE id=?').run(user.phone,user.email,user.id);
+      db.exec(identifierIndexes);
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
+  }
+  store.sqlite.exec(unavailableSchema);
+  if (!store.sqlite.prepare("PRAGMA table_info(unavailable_slots)").all().some(c => c.name === "duration_minutes")) store.sqlite.exec("ALTER TABLE unavailable_slots ADD COLUMN duration_minutes INTEGER NOT NULL DEFAULT 60");
   return store.sqlite;
 }
 async function locked<T>(fn:()=>Promise<T>):Promise<T> {
@@ -95,7 +152,7 @@ async function query(sql:string,args:SQLInputValue[]) {
   };
   return active==='sqlite'?execute():locked(execute);
 }
-export async function all<T>(sql:string,...args:SQLInputValue[]):Promise<T[]> {return (await query(sql,args)).rows as T[];}
+export async function all<T>(sql:string,...args:SQLInputValue[]):Promise<T[]> {return (await query(sql,args)).rows.map(row => Object.hasOwn(row, 'email') && row.email === null ? {...row, email: ''} : row) as T[];}
 export async function one<T>(sql:string,...args:SQLInputValue[]):Promise<T|undefined> {return (await all<T>(sql,...args))[0];}
 export async function run(sql:string,...args:SQLInputValue[]) {const result=await query(sql,args);return {changes:result.rowCount??0};}
 export async function transaction<T>(fn:()=>Promise<T>|T):Promise<T>{
@@ -118,7 +175,18 @@ export async function transaction<T>(fn:()=>Promise<T>|T):Promise<T>{
     }finally{client.release();}
   }
 }
-export async function initializeDatabase(){if(connectionString)await pool().query(postgresSchema + careLinksSchema + physioSchema + "ALTER TABLE users ADD COLUMN IF NOT EXISTS specialty TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS date_of_birth TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS gender TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_source TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS practitioner_logo TEXT NOT NULL DEFAULT ''; ALTER TABLE notes ADD COLUMN IF NOT EXISTS assessment_json TEXT NOT NULL DEFAULT ''; ALTER TABLE notes ALTER COLUMN appointment_id DROP NOT NULL; ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar TEXT NOT NULL DEFAULT ''; ALTER TABLE files ADD COLUMN IF NOT EXISTS appointment_id TEXT REFERENCES appointments(id); ALTER TABLE files ADD COLUMN IF NOT EXISTS document_type TEXT NOT NULL DEFAULT ''; ALTER TABLE files ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''; ALTER TABLE appointments ADD COLUMN IF NOT EXISTS updated_at TEXT NOT NULL DEFAULT ''; UPDATE appointments SET updated_at=created_at WHERE updated_at='';");else sqlite();}
+async function initializeBaseDatabase(){if(connectionString)await pool().query(postgresSchema + careLinksSchema + physioSchema + unavailableSchema + "ALTER TABLE unavailable_slots ADD COLUMN IF NOT EXISTS duration_minutes INTEGER NOT NULL DEFAULT 60;" + "ALTER TABLE users ADD COLUMN IF NOT EXISTS specialty TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS date_of_birth TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS gender TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_source TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS practitioner_logo TEXT NOT NULL DEFAULT ''; ALTER TABLE notes ADD COLUMN IF NOT EXISTS assessment_json TEXT NOT NULL DEFAULT ''; ALTER TABLE notes ALTER COLUMN appointment_id DROP NOT NULL; ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar TEXT NOT NULL DEFAULT ''; ALTER TABLE files ADD COLUMN IF NOT EXISTS appointment_id TEXT REFERENCES appointments(id); ALTER TABLE files ADD COLUMN IF NOT EXISTS document_type TEXT NOT NULL DEFAULT ''; ALTER TABLE files ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''; ALTER TABLE appointments ADD COLUMN IF NOT EXISTS updated_at TEXT NOT NULL DEFAULT ''; UPDATE appointments SET updated_at=created_at WHERE updated_at=''; ALTER TABLE appointments ALTER COLUMN updated_at SET DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'));");else sqlite();}
+export async function initializeDatabase() {
+  await initializeBaseDatabase();
+  if (!connectionString) return;
+  await transaction(async () => {
+    await query('LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE',[]);
+    const rows = await all<Parameters<typeof planIdentifierMigration>[0][number]>('SELECT id,role,phone,email FROM users');
+    const updates = planIdentifierMigration(rows);
+    for (const user of updates) await run('UPDATE users SET phone=?,email=? WHERE id=?',user.phone,user.email,user.id);
+    await query(identifierIndexes,[]);
+  });
+}
 export async function closeDatabase(){await store.pool?.end();store.sqlite?.close();delete store.pool;delete store.sqlite;}
 export function id(prefix:string){return `${prefix}-${randomUUID().slice(0,12)}`;}
 export async function audit(actor:string,action:string,entity:string){await run('INSERT INTO audit(id,actor_id,action,entity) VALUES (?,?,?,?)',id('log'),actor,action,entity);}

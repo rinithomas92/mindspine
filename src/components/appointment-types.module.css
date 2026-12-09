@@ -1,0 +1,18 @@
+.list { display: grid; gap: 10px; margin-bottom: 12px; }
+.row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 12px; border: 1px solid #d9e2de; border-radius: 10px; }
+.service { display: grid; flex: 1; min-width: 0; gap: 4px; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
+.service small, .hint { display: block; color: #64758a; font-size: 12px; margin-top: 4px; }
+.edit { flex-shrink: 0; width: 32px; height: 32px; border: 1px solid #d9e2de; border-radius: 8px; color: #007f62; }
+.fields { display: grid; gap: 16px; }
+.fields label { display: block; }
+.fields label > span[aria-hidden="true"] { display: inline; }
+.header { width: 100%; margin-bottom: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.header[aria-expanded="true"] { margin-bottom: 18px; }
+.heading { flex: 1; min-width: 0; }
+.title { display: block; font-size: 20px; font-weight: 700; }
+.description { display: block; margin-top: 4px; font-size: 14px; color: #64758a; }
+.chevron { flex-shrink: 0; margin-left: auto; color: #007f62; }
+.header:focus-visible { outline: 2px solid #007f62; outline-offset: 6px; border-radius: 8px; }
+.overlay { position: fixed; inset: 0; margin: auto; padding: 0; border: 0; border-radius: 22px; background: transparent; width: min(760px, calc(100vw - 24px)); max-height: 92dvh; overflow: auto; }
+.overlay::backdrop { background: rgba(18,35,30,.42); }
+.overlay .surface { width: 100%; max-height: none; }

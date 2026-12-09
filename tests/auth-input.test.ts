@@ -18,6 +18,8 @@ test("authentication normalizes email and trims names", () => {
 });
 test("registration enforces password length without restricting existing sign-in passwords", () => {
   assert.equal(authInput.safeParse({ ...signup, password: "short" }).success, false);
+  assert.equal(authInput.safeParse({ ...signup, password: "a-long-test-password1" }).success, false);
+  assert.equal(authInput.safeParse({ register: false, email: signup.email, password: "a-long-test-password1" }).success, true);
   assert.equal(authInput.safeParse({ register: false, email: signup.email, password: "short" }).success, true);
 });
 

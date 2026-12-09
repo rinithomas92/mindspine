@@ -1,0 +1,24 @@
+.toggle {
+  position: relative;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 24px;
+  min-height: 24px;
+  margin-left: auto;
+  padding: 3px;
+  border: 0;
+  border-radius: 999px;
+  background: #ccd3cf;
+  cursor: pointer;
+}
+.toggle[aria-checked="true"] { background: #007f62; }
+.toggle:focus-visible { outline: 3px solid #007f62; outline-offset: 4px; }
+.thumb {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  transform: translateX(0);
+}
+.toggle[aria-checked="true"] .thumb { transform: translateX(16px); }

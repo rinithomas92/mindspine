@@ -3,12 +3,13 @@ import {assessmentSchema,readAssessment} from './assessment';
 import {authorize,appointmentFor,canAccessPatient,createManagedUser} from './domain';
 import {one,run,transaction,id,audit,notify} from './db';
 import type {User} from './types';
+import {clinicalPatientInput} from './patient-input';
 
 const input=z.object({
   noteId:z.string().optional(),
   patientId:z.string().default(''),
   appointmentId:z.string().default(''),
-  newPatient:z.object({name:z.string().trim().min(1,'Enter the patient’s name.').max(200),email:z.email().max(200).transform(s=>s.toLowerCase()),phone:z.string().trim().max(30).default(''),password:z.string().min(8).max(15, 'Password must be 15 characters or fewer.').regex(/^(?=.*[A-Za-z])(?=.*\d)/)}).optional(),
+  newPatient:clinicalPatientInput.optional(),
   diagnosis:z.string().trim().min(1,'Enter a diagnosis or clinical summary before saving.').max(200),notes:z.string().trim().min(1,'Enter a chief complaint or clinical notes before saving.').max(10000),plan:z.string().trim().min(1,'Enter a treatment plan before saving.').max(10000),published:z.boolean(),assessment:assessmentSchema.optional(),
 });
 export async function saveClinicalNote(user:User,payload:unknown) {
@@ -20,6 +21,14 @@ export async function saveClinicalNote(user:User,payload:unknown) {
       const existing=await one<{patient_id:string;practitioner_id:string}>('SELECT * FROM notes WHERE id=?',d.noteId);
       authorize(existing,'Clinical note not found.');
       authorize(existing.practitioner_id===user.id,'You can only edit your own clinical notes.');
+      authorize(!d.newPatient && (!d.patientId || d.patientId===existing.patient_id),'An existing note cannot be moved to another patient.');
+      authorize(await canAccessPatient(user,existing.patient_id),'Select a patient in your care.');
+      authorize(await one("SELECT id FROM users WHERE id=? AND role='patient' AND active=1",existing.patient_id),'Patient is inactive or unavailable.');
+      if(d.appointmentId){
+        const visit=await appointmentFor(user,d.appointmentId);
+        authorize(visit.status!=='cancelled','Cannot document a cancelled appointment.');
+        authorize(visit.patient_id===existing.patient_id,'The selected visit belongs to another patient.');
+      }
       await run('UPDATE notes SET diagnosis=?,notes=?,plan=?,published=?,assessment_json=?,appointment_id=? WHERE id=?',d.diagnosis,d.notes,d.plan,Number(d.published),d.assessment?JSON.stringify(d.assessment):'',d.appointmentId||null,d.noteId);
       await audit(user.id,'clinical.note_updated',d.noteId);
       if(d.published)await notify(existing.patient_id,'Your care report is ready','A report has been released. View it securely in your care records.');

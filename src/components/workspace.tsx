@@ -1,11 +1,19 @@
 "use client";
-import { useEffect, useState, useTransition } from "react";
+import DatePicker, {calendarClassName} from "./date-picker";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { LayoutDashboard, CalendarDays, Users, ClipboardList, CreditCard, BarChart3, Settings, Bell, Search, Plus, ArrowUpRight, ArrowRight, ArrowLeft, Clock3, ChevronRight, ChevronLeft, ChevronDown, Download, FileText, LogOut, HeartPulse, Check, Menu, X, ShieldCheck, MapPin, CalendarCheck, TrendingUp, SlidersHorizontal, Mail, ExternalLink, Upload, Paperclip, Trash2, Pencil, Folder, MoreVertical, Camera, Eye, EyeOff, MessageCircle, Building2, } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { AppData, Appointment, ClinicalNote, FileRecord, Invoice, User } from "@/lib/types";
 import { logout, mutate } from "@/app/actions";
 import Brand from "./brand";
+import PatientPhone from './patient-phone';
+import {useFieldValidation} from './use-field-validation';
+import {reportRange} from '@/lib/report-range';
+import {collectFieldErrors} from '@/lib/field-errors';
+import AppointmentTypes from './appointment-types';
+import accountAccessStyles from './account-access.module.css';
+import availabilityStyles from "./availability.module.css";
 import PhysioWorkflow from "./physio-workflow";
 import ClinicalForm from "./clinical-form";
 import ProgressEntryForm from "./progress-entry-form";
@@ -21,6 +29,7 @@ function AdminReportsScreen({ data }: { data: AppData }) {
     const [clinicianQuery, setClinicianQuery] = useState("");
     const [patientQuery, setPatientQuery] = useState("");
     const [reportStart, setReportStart] = useState("");
+    const reportValidation = useFieldValidation();
     const [reportEnd, setReportEnd] = useState("");
     const [reportAppointmentStatus, setReportAppointmentStatus] = useState("all");
     const [reportPaymentStatus, setReportPaymentStatus] = useState("all");
@@ -62,7 +71,7 @@ function AdminReportsScreen({ data }: { data: AppData }) {
     return <section className="admin-reports-screen">
       <div className="admin-reports-header"><div><span className="eyebrow">MINDSPINE / ADMINISTRATOR</span><h2>Reports</h2><p>Build and export clinic operational data.</p></div><div className="admin-export-all"><a className="button primary" href="/api/export?report=all" onClick={() => trackExport("Operational Export", "Excel", "/api/export?report=all")}><Download size={16}/>Export All Operational Data</a><small>Download a complete workbook of all admin-authorised clinic records.</small></div></div>
       <section className="admin-report-section quick-reports"><SectionHead title="Quick Reports" description="Generate commonly used reports with one click."/><div className="admin-report-cards">{reportCards.map(([title, description, tone, dataset]) => { const reportType = dataset === "patients" ? "patient" : dataset === "clinicians" ? "clinician" : dataset; const href = `/api/export?report=${reportType}`; return <article className={`admin-report-card ${tone}`} key={title}><span className="admin-report-icon"><FileText size={20}/></span><div><h3>{title}</h3><p>{description}</p></div><a className="button secondary" href={href} onClick={() => trackExport(title, "Excel", href)}><Download size={14}/>Generate Report</a></article>; })}</div></section>
-      <section className="admin-report-section admin-custom-report"><div className="admin-custom-main"><SectionHead title="Create a Custom Report" description="Choose the data you need, set filters and preview before exporting."/><div className="admin-report-form"><label>Report scope<select value={scope} onChange={e => { setScope(e.target.value); setSelectedClinician(""); setSelectedPatient(""); }}><option value="clinic">Clinic-wide</option><option value="clinician">By Clinician</option><option value="patient">By Patient</option></select></label><fieldset><legend>Data to include</legend>{([ ["patients", "Patients"], ["appointments", "Appointments"], ["clinicians", "Clinicians"], ["billing", "Billing & Payments"]] as const).map(([key, label]) => <label className="admin-check" key={key}><input type="checkbox" checked={datasets[key]} onChange={e => setDatasets(prev => ({ ...prev, [key]: e.target.checked }))}/>{label}</label>)}</fieldset>{scope === "clinician" && <label>Clinician<input list="admin-clinicians" value={clinicianQuery} placeholder="Search by name, email or phone" onChange={e => { const value = e.target.value; setClinicianQuery(value); const match = matchingClinicians.find(c => `${c.name} · ${c.email}` === value || c.name === value); setSelectedClinician(match?.id || ""); }}/><datalist id="admin-clinicians">{matchingClinicians.map(c => <option key={c.id} value={`${c.name} · ${c.email}`}>{c.phone}</option>)}</datalist></label>}{scope === "patient" && <label>Patient<input list="admin-patients" value={patientQuery} placeholder="Search by name, email, phone or ID" onChange={e => { const value = e.target.value; setPatientQuery(value); const match = matchingPatients.find(p => `${p.name} · ${p.email}` === value || p.name === value); setSelectedPatient(match?.id || ""); }}/><datalist id="admin-patients">{matchingPatients.map(p => <option key={p.id} value={`${p.name} · ${p.email}`}>{p.phone} · {p.id}</option>)}</datalist></label>}<label>Start date<input type="date" value={reportStart} onChange={e => setReportStart(e.target.value)}/></label><label>End date<input type="date" value={reportEnd} onChange={e => setReportEnd(e.target.value)}/></label><label>Appointment status<select value={reportAppointmentStatus} onChange={e => setReportAppointmentStatus(e.target.value)}><option value="all">All statuses</option><option value="upcoming">Upcoming</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option><option value="overdue">Overdue</option></select></label><label>Payment status<select value={reportPaymentStatus} onChange={e => setReportPaymentStatus(e.target.value)}><option value="all">All statuses</option><option value="paid">Paid</option><option value="unpaid">Unpaid</option><option value="refunded">Refunded</option></select></label></div><div className="admin-report-actions"><button className="button secondary" type="button" onClick={reset}>Reset Filters</button><button className="button primary" type="button" onClick={() => setPreview(true)}><Search size={15}/>Preview Report</button></div></div><aside className="admin-report-preview"><div className="admin-preview-title"><BarChart3 size={22}/><div><h3>Preview your report</h3><p>See how many records match your criteria before exporting.</p></div></div>{preview ? <><strong className="admin-preview-total">{total.toLocaleString()} records across {Object.values(datasets).filter(Boolean).length} datasets</strong>{Object.entries(datasets).filter(([, checked]) => checked).map(([key]) => <div className="admin-preview-row" key={key}><span>{key === "billing" ? "Invoices" : key[0].toUpperCase() + key.slice(1)}</span><strong>{counts[key as keyof typeof counts].toLocaleString()}</strong></div>)}<a className="button primary" href={customExportUrl}><Download size={15}/>Export Excel</a></> : <div className="admin-preview-empty"><FileText size={34}/><p>Select your filters and click “Preview Report” to see a summary.</p></div>}</aside></section>
+      <section className="admin-report-section admin-custom-report"><div className="admin-custom-main"><SectionHead title="Create a Custom Report" description="Choose the data you need, set filters and preview before exporting."/><form ref={reportValidation.form} className="admin-report-form" onSubmit={event=>event.preventDefault()}><label>Report scope<select value={scope} onChange={e => { setScope(e.target.value); setSelectedClinician(""); setSelectedPatient(""); }}><option value="clinic">Clinic-wide</option><option value="clinician">By Clinician</option><option value="patient">By Patient</option></select></label><fieldset><legend>Data to include</legend>{([ ["patients", "Patients"], ["appointments", "Appointments"], ["clinicians", "Clinicians"], ["billing", "Billing & Payments"]] as const).map(([key, label]) => <label className="admin-check" key={key}><input type="checkbox" checked={datasets[key]} onChange={e => setDatasets(prev => ({ ...prev, [key]: e.target.checked }))}/>{label}</label>)}</fieldset>{scope === "clinician" && <label>Clinician<input list="admin-clinicians" value={clinicianQuery} placeholder="Search by name, email or phone" onChange={e => { const value = e.target.value; setClinicianQuery(value); const match = matchingClinicians.find(c => `${c.name} · ${c.email}` === value || c.name === value); setSelectedClinician(match?.id || ""); }}/><datalist id="admin-clinicians">{matchingClinicians.map(c => <option key={c.id} value={`${c.name} · ${c.email}`}>{c.phone}</option>)}</datalist></label>}{scope === "patient" && <label>Patient<input list="admin-patients" value={patientQuery} placeholder="Search by name, email, phone or ID" onChange={e => { const value = e.target.value; setPatientQuery(value); const match = matchingPatients.find(p => `${p.name} · ${p.email}` === value || p.name === value); setSelectedPatient(match?.id || ""); }}/><datalist id="admin-patients">{matchingPatients.map(p => <option key={p.id} value={`${p.name} · ${p.email}`}>{p.phone} · {p.id}</option>)}</datalist></label>}<label>Start date<DatePicker {...reportValidation.props("start")} name="start" value={reportStart} onChange={e => setReportStart(e.target.value)}/>{reportValidation.error("start")}</label><label>End date<DatePicker {...reportValidation.props("end")} name="end" value={reportEnd} onChange={e => setReportEnd(e.target.value)}/>{reportValidation.error("end")}</label><label>Appointment status<select value={reportAppointmentStatus} onChange={e => setReportAppointmentStatus(e.target.value)}><option value="all">All statuses</option><option value="upcoming">Upcoming</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option><option value="overdue">Overdue</option></select></label><label>Payment status<select value={reportPaymentStatus} onChange={e => setReportPaymentStatus(e.target.value)}><option value="all">All statuses</option><option value="paid">Paid</option><option value="unpaid">Unpaid</option><option value="refunded">Refunded</option></select></label></form><div className="admin-report-actions"><button className="button secondary" type="button" onClick={reset}>Reset Filters</button><button className="button primary" type="button" onClick={() => {const result=reportRange.safeParse({start:reportStart,end:reportEnd});reportValidation.show(result.success?{}:collectFieldErrors(result.error.issues));setPreview(result.success);}}><Search size={15}/>Preview Report</button></div></div><aside className="admin-report-preview"><div className="admin-preview-title"><BarChart3 size={22}/><div><h3>Preview your report</h3><p>See how many records match your criteria before exporting.</p></div></div>{preview ? <><strong className="admin-preview-total">{total.toLocaleString()} records across {Object.values(datasets).filter(Boolean).length} datasets</strong>{Object.entries(datasets).filter(([, checked]) => checked).map(([key]) => <div className="admin-preview-row" key={key}><span>{key === "billing" ? "Invoices" : key[0].toUpperCase() + key.slice(1)}</span><strong>{counts[key as keyof typeof counts].toLocaleString()}</strong></div>)}<a className="button primary" href={customExportUrl} onClick={event=>{const result=reportRange.safeParse({start:reportStart,end:reportEnd});if(!result.success){event.preventDefault();reportValidation.show(collectFieldErrors(result.error.issues));}}}><Download size={15}/>Export Excel</a></> : <div className="admin-preview-empty"><FileText size={34}/><p>Select your filters and click “Preview Report” to see a summary.</p></div>}</aside></section>
       <section className="admin-report-section admin-recent-exports"><SectionHead title="Recent Exports" description="Your recently generated reports."/>{recentExports.length ? <div className="admin-recent-export-list">{recentExports.map((item, index) => <a className="admin-recent-export" href={item.href} key={`${item.createdAt}-${index}`}><FileText size={20}/><span><strong>{item.name}</strong><small>{item.type} · {date(item.createdAt, { day: "2-digit", month: "short", year: "numeric" })}</small></span><Download size={16}/></a>)}</div> : <div className="admin-empty-export"><Clock3 size={22}/><strong>No exports yet</strong><span>Your generated reports will appear here.</span></div>}</section>
     </section>;
 }
@@ -171,8 +180,10 @@ export default function Workspace({ data }: {
     const [tab, setTab] = useState<Tab>("overview"), [search, setSearch] = useState(""), [filter, setFilter] = useState("all"), [teamRole, setTeamRole] = useState("all"), [teamPage, setTeamPage] = useState(1), [teamMenuId, setTeamMenuId] = useState<string | null>(null), [teamMenuPos, setTeamMenuPos] = useState<{ top: number; left: number } | null>(null), [dialog, setDialog] = useState<Dialog>(null), [toast, setToast] = useState<{
         ok: boolean;
         message: string;
+        fieldErrors?: Record<string,string>;
     } | null>(null), [mobile, setMobile] = useState(false), [pending, start] = useTransition();
     const [chosenPractitioner, setChosenPractitioner] = useState(""), [chosenDay, setChosenDay] = useState("");
+    const [typesClinician,setTypesClinician] = useState('');
     const [bookReturnPatient, setBookReturnPatient] = useState<User | undefined>(undefined);
     const [billingStatusFilter, setBillingStatusFilter] = useState("all"), [billingServiceFilter, setBillingServiceFilter] = useState("all");
     const [billingClinicianFilter, setBillingClinicianFilter] = useState("");
@@ -204,15 +215,45 @@ export default function Workspace({ data }: {
     const [docsSort, setDocsSort] = useState<"newest" | "oldest" | "name" | "size">("newest");
     const [passwordVisible, setPasswordVisible] = useState({ current: false, next: false, confirm: false });
     const [createWorkspace, setCreateWorkspace] = useState("physiotherapist");
+    const [patientPortalAccess, setPatientPortalAccess] = useState(false);
+    const patientValidation = useFieldValidation(dialog?.kind === 'user' && dialog.role === 'patient');
+    const accountValidation = useFieldValidation(!!dialog || !!editApptTarget);
+    const profileValidation = useFieldValidation();
+    const clinicValidation = useFieldValidation();
+    const passwordValidation = useFieldValidation();
+    useEffect(() => { if (dialog?.kind !== 'user') setPatientPortalAccess(false); }, [dialog]);
     const todayIST = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
     const [scheduleDate, setScheduleDate] = useState(todayIST);
+    const [scheduleMode, setScheduleMode] = useState<"single" | "weekly" | "range">("single");
+    const [scheduleWeekdays, setScheduleWeekdays] = useState<number[]>([]);
+    const [scheduleEndDate, setScheduleEndDate] = useState(todayIST);
+    const [scheduleDuration, setScheduleDuration] = useState("60");
+    const [scheduleCustomDuration, setScheduleCustomDuration] = useState(15);
+    const [scheduleStart, setScheduleStart] = useState(9 * 60);
+    const [scheduleSlots, setScheduleSlots] = useState<Array<{ minutes: number; duration: number }>>([]);
+
+
     const [careRecordsClinicianFilter, setCareRecordsClinicianFilter] = useState("all");
     const [careStatus, setCareStatus] = useState("all");
     const [careStart, setCareStart] = useState("");
     const [careEnd, setCareEnd] = useState("");
     const [careSort, setCareSort] = useState("recent");
-    const nowISTHour = Number(new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata", hour: "2-digit", hour12: false }));
-    const availableHours = Array.from({ length: 10 }, (_, i) => i + 9).filter((h) => scheduleDate !== todayIST || h > nowISTHour);
+
+
+    const timeLabel = (minutes: number) => { const h = Math.floor(minutes / 60), m = minutes % 60; return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h >= 12 ? "PM" : "AM"}`; };
+    const scheduleDates = () => { const dates: string[] = []; const start = new Date(`${scheduleDate}T00:00:00`), end = new Date(`${scheduleMode === "single" ? scheduleDate : scheduleEndDate}T00:00:00`); for (const d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) { const key = scheduleCalendarKey(d); if (key >= todayIST && (scheduleMode === "single" || scheduleMode === "range" || scheduleWeekdays.includes(d.getDay()))) dates.push(key); } return dates; };
+
+
+
+
+    const scheduleCalendarKey = (value: Date) => `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
+    useEffect(() => {
+        if (scheduleMode === "weekly") {
+            const end = new Date(`${scheduleDate}T00:00:00`);
+            end.setDate(end.getDate() + 6);
+            setScheduleEndDate(scheduleCalendarKey(end));
+        }
+    }, [scheduleMode, scheduleDate]);
     const [avatarPending, setAvatarPending] = useState(false);
     const [avatarError, setAvatarError] = useState("");
     const [logoPending, setLogoPending] = useState(false);
@@ -288,7 +329,7 @@ export default function Workspace({ data }: {
     const [uploadDefaultPatientId, setUploadDefaultPatientId] = useState<string | undefined>(undefined);
     const [trendMonths, setTrendMonths] = useState(6);
     useEffect(() => {
-        if (!toast)
+        if (!toast?.ok)
             return;
         const timer = window.setTimeout(() => setToast(null), 4000);
         return () => window.clearTimeout(timer);
@@ -348,12 +389,39 @@ export default function Workspace({ data }: {
     function action(type: string, payload: unknown, close = true) {
         setToast(null);
         start(async () => {
-            const result = await mutate(type, payload);
+            const result = await mutate(type, payload).catch(()=>({ok:false,message:"Unable to save. Check your connection and try again.",fieldErrors:undefined}));
             setToast(result);
             if (result.ok) {
                 if (close)
                     setDialog(null);
                 router.refresh();
+            }
+        });
+    }
+    const [confirmationError, setConfirmationError] = useState('');
+    const confirmationTrigger = useRef<HTMLElement | null>(null);
+    function openConfirmation<T>(setTarget: (target: T) => void, target: T) {
+        confirmationTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        setConfirmationError('');
+        setTarget(target);
+    }
+    useEffect(() => {
+        if (deleteSlotTarget || deletePatientTarget || deleteStaffTarget || deleteApptTarget) return;
+        const trigger = confirmationTrigger.current;
+        confirmationTrigger.current = null;
+        if (trigger?.isConnected) trigger.focus({preventScroll:true});
+    }, [deleteSlotTarget,deletePatientTarget,deleteStaffTarget,deleteApptTarget]);
+    function confirmAction(type: string, id: string, dismiss: () => void) {
+        setConfirmationError('');
+        start(async () => {
+            try {
+                const result = await mutate(type,{id}).catch(()=>({ok:false,message:"Unable to save. Check your connection and try again.",fieldErrors:undefined}));
+                if (!result.ok) { setConfirmationError(result.message); return; }
+                dismiss();
+                setToast(result);
+                router.refresh();
+            } catch {
+                setConfirmationError('Unable to complete this action. Check your connection and try again.');
             }
         });
     }
@@ -367,6 +435,27 @@ export default function Workspace({ data }: {
             e.preventDefault();
             const f = new FormData(e.currentTarget);
             action(type, transform ? transform(f) : Object.fromEntries(f), close);
+        };
+    }
+    function submitAccountForm(validation: ReturnType<typeof useFieldValidation>, type: string, transform?: (f: FormData) => unknown, onSaved?: () => void, validate?: () => Record<string,string>) {
+        return (event: React.FormEvent<HTMLFormElement>) => {
+            event.preventDefault();
+            if (pending) return;
+            setToast(null);
+            const native = {...validation.nativeErrors(), ...validate?.()};
+            if (Object.keys(native).length) { validation.show(native); return; }
+            const form = new FormData(event.currentTarget);
+            const payload = transform ? transform(form) : Object.fromEntries(form);
+            start(async () => {
+                try {
+                    const result = await mutate(type, payload).catch(()=>({ok:false,message:"Unable to save. Check your connection and try again.",fieldErrors:undefined}));
+                    validation.show(result.fieldErrors ?? {});
+                    if (result.ok || !result.fieldErrors) setToast(result);
+                    if (result.ok) { onSaved?.(); router.refresh(); }
+                } catch {
+                    setToast({ok:false,message:'Unable to save. Check your connection and try again.'});
+                }
+            });
         };
     }
     const roleLabel = isDoctor
@@ -404,7 +493,7 @@ export default function Workspace({ data }: {
     const patientCompletedVisits = (patientId: string) => patientAppointments(patientId).filter((appointment) => appointment.status === "completed").length;
     const patientNextAppointment = (patientId: string) => patientAppointments(patientId).filter((appointment) => appointment.status === "confirmed" && new Date(appointment.starts_at) >= now).sort((a, b) => +new Date(a.starts_at) - +new Date(b.starts_at))[0];
     const patientLastVisit = (patientId: string) => patientAppointments(patientId).find((appointment) => appointment.status === "completed");
-    const appointmentEnd = (appointment: Appointment) => new Date(new Date(appointment.starts_at).getTime() + 60 * 60 * 1000).toISOString();
+    const appointmentEnd = (appointment: Appointment) => new Date(new Date(appointment.starts_at).getTime() + (appointment.duration_minutes || 60) * 60 * 1000).toISOString();
     const appointmentCode = (appointment: Appointment) => "APT-" + appointment.id.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(-9);
     type CareDashboardRecord = {
         id: string;
@@ -497,7 +586,7 @@ export default function Workspace({ data }: {
                   {!isPatient && a.status === "confirmed" && <button type="button" role="menuitem" onClick={() => { setOpenApptMenu(null); setEditApptTarget(a); }}><Pencil size={15}/>Edit Entry</button>}
                   {a.status === "confirmed" && isOverdue(a) && !isPatient && <button type="button" role="menuitem" onClick={() => { setOpenApptMenu(null); action("appointment", { id: a.id, action: "complete" }); }}><Check size={15}/>Mark Completed</button>}
                   {a.status === "confirmed" && <button type="button" role="menuitem" onClick={() => { setOpenApptMenu(null); setDialog({ kind: "cancel", appointment: a }); }}><X size={15}/>Cancel Appointment</button>}
-                  {!isPatient && <button type="button" role="menuitem" className="danger" onClick={() => { setOpenApptMenu(null); setDeleteApptTarget({ id: a.id, label: a.service + " · " + a.patient }); }}><Trash2 size={15}/>Delete Entry</button>}
+                  {!isPatient && <button type="button" role="menuitem" className="danger" onClick={() => { setOpenApptMenu(null); openConfirmation(setDeleteApptTarget, { id: a.id, label: a.service + " · " + a.patient }); }}><Trash2 size={15}/>Delete Entry</button>}
                 </div></>}</div>}</div></td>
               </tr>;
             })}
@@ -968,9 +1057,9 @@ export default function Workspace({ data }: {
           {tab === "patients" && (<section className="refined-screen patients-screen">
               <div className="patients-search-row"><SearchInput value={search} onChange={setSearch} placeholder="Search patients by name, email or phone number..."/></div>
               {renderPatientCards(filteredPatients)}
-              {filteredPatients.length ? (<div className="table-scroll refined-table-scroll desktop-list"><table className="data-table patients-table"><thead><tr><th>Patient</th><th>Contact</th><th>Visit Summary</th><th>Next Appointment</th><th>Actions</th></tr></thead><tbody>{filteredPatients.map((p) => { const next = patientNextAppointment(p.id); const completedCount = patientCompletedVisits(p.id); return <tr key={p.id}><td><div className="person table-person"><Avatar name={p.name} avatar={p.avatar}/><div><strong>{p.name}</strong><small>{patientCode(p)}</small></div></div></td><td><strong>{p.email}</strong><small>{p.phone || "No phone number recorded"}</small></td><td><span className="service-cell"><CalendarDays size={18}/><span><strong>{completedCount} completed {completedCount === 1 ? "visit" : "visits"}</strong><small>{next ? "Next visit scheduled" : "No upcoming visit"}</small></span></span></td><td><strong>{next ? date(next.starts_at, { weekday: "short", day: "numeric", month: "short", year: "numeric" }) : "-"}</strong><small>{next ? time(next.starts_at) : "No upcoming visit"}</small></td><td><div className="row-actions detail-actions patient-row-menu"><button className="view-row-button" type="button" onClick={() => setDialog({ kind: "patient", patient: p })}><FileText size={16}/>View patient</button><button className="kebab-button" type="button" aria-haspopup="menu" aria-expanded={openPatientMenu === p.id} onClick={(e) => { if (openPatientMenu === p.id) { setOpenPatientMenu(null); return; } const rect = e.currentTarget.getBoundingClientRect(); setPatientMenuPos({ top: rect.bottom + 6, left: rect.right - 180 }); setOpenPatientMenu(p.id); }}>⋮</button>{openPatientMenu === p.id && patientMenuPos && <><div className="row-menu-backdrop" onClick={() => setOpenPatientMenu(null)}/><div className="row-menu-dropdown" role="menu" style={{ top: patientMenuPos.top, left: patientMenuPos.left }}><button type="button" role="menuitem" onClick={() => { setOpenPatientMenu(null); setDialog({ kind: "patient", patient: p }); }}><FileText size={15}/>View Patient</button><button type="button" role="menuitem" className="danger" onClick={() => { setOpenPatientMenu(null); setDeletePatientTarget({ id: p.id, name: p.name }); }}><Trash2 size={15}/>Delete Patient</button></div></>}</div></td></tr>; })}</tbody></table></div>) : null}
+              {filteredPatients.length ? (<div className="table-scroll refined-table-scroll desktop-list"><table className="data-table patients-table"><thead><tr><th>Patient</th><th>Contact</th><th>Visit Summary</th><th>Next Appointment</th><th>Actions</th></tr></thead><tbody>{filteredPatients.map((p) => { const next = patientNextAppointment(p.id); const completedCount = patientCompletedVisits(p.id); return <tr key={p.id}><td><div className="person table-person"><Avatar name={p.name} avatar={p.avatar}/><div><strong>{p.name}</strong><small>{patientCode(p)}</small></div></div></td><td><strong>{p.email}</strong><small>{p.phone || "No phone number recorded"}</small></td><td><span className="service-cell"><CalendarDays size={18}/><span><strong>{completedCount} completed {completedCount === 1 ? "visit" : "visits"}</strong><small>{next ? "Next visit scheduled" : "No upcoming visit"}</small></span></span></td><td><strong>{next ? date(next.starts_at, { weekday: "short", day: "numeric", month: "short", year: "numeric" }) : "-"}</strong><small>{next ? time(next.starts_at) : "No upcoming visit"}</small></td><td><div className="row-actions detail-actions patient-row-menu"><button className="view-row-button" type="button" onClick={() => setDialog({ kind: "patient", patient: p })}><FileText size={16}/>View patient</button><button className="kebab-button" type="button" aria-haspopup="menu" aria-expanded={openPatientMenu === p.id} onClick={(e) => { if (openPatientMenu === p.id) { setOpenPatientMenu(null); return; } const rect = e.currentTarget.getBoundingClientRect(); setPatientMenuPos({ top: rect.bottom + 6, left: rect.right - 180 }); setOpenPatientMenu(p.id); }}>⋮</button>{openPatientMenu === p.id && patientMenuPos && <><div className="row-menu-backdrop" onClick={() => setOpenPatientMenu(null)}/><div className="row-menu-dropdown" role="menu" style={{ top: patientMenuPos.top, left: patientMenuPos.left }}><button type="button" role="menuitem" onClick={() => { setOpenPatientMenu(null); setDialog({ kind: "patient", patient: p }); }}><FileText size={15}/>View Patient</button><button type="button" role="menuitem" className="danger" onClick={() => { setOpenPatientMenu(null); openConfirmation(setDeletePatientTarget, { id: p.id, name: p.name }); }}><Trash2 size={15}/>Delete Patient</button></div></>}</div></td></tr>; })}</tbody></table></div>) : null}
             </section>)}
-          {tab === "physio" && <PhysioWorkflow data={data} pending={pending} onSave={payload => { setToast(null); return new Promise<boolean>(resolve => { start(async () => { const result = await mutate("physio", payload); setToast(result); if (result.ok) router.refresh(); resolve(result.ok); }); }); }} onDeleteRecord={id=>action("deletePhysioRecord",{id},false)} onEvaluation={()=>setDialog({kind:"note"})} onHistory={patient=>setDialog({kind:"patient",patient})} onBook={()=>openBook()} onBilling={()=>navigate("billing")}/>}
+          {tab === "physio" && <PhysioWorkflow fieldErrors={toast?.fieldErrors} data={data} pending={pending} onSave={payload => { setToast(null); return new Promise<boolean>(resolve => { start(async () => { const result = await mutate("physio", payload).catch(()=>({ok:false,message:"Unable to save. Check your connection and try again.",fieldErrors:undefined})); setToast(result); if (result.ok) router.refresh(); resolve(result.ok); }); }); }} onDeleteRecord={id=>action("deletePhysioRecord",{id},false)} onEvaluation={()=>setDialog({kind:"note"})} onHistory={patient=>setDialog({kind:"patient",patient})} onBook={()=>openBook()} onBilling={()=>navigate("billing")}/>}
           {tab === "records" && (<section className="care-records-screen redesigned-care-records">
               <div className="care-records-hero"><div><span className="screen-eyebrow">MindSpine / {roleLabel}</span><h2>Care Records</h2><p>Thoughtful documentation. Better continuity of care.</p></div><div className="screen-actions">{isDoctor && <button className="button primary" type="button" onClick={() => setDialog({ kind: "note" })}><Plus size={17}/>Add Clinical Note</button>}{isDoctor && <button className="button secondary" type="button" onClick={() => { setUploadDefaultPatientId(undefined); setShowUploadPanel(true); }}><Upload size={17}/>Upload Document</button>}</div></div>
               <div className="tabs refined-tabs care-record-tabs">{[["all", "All Records (" + allCareRecords + ")"], ["clinical", "Clinical Notes (" + careCounts.clinical + ")"], ["progress", "Progress Sheets (" + careCounts.progress + ")"], ["documents", "Documents (" + careCounts.documents + ")"]].map(([value, label]) => <button key={value} type="button" className={recordFilter === value ? "selected" : ""} onClick={() => setFilter(value)}>{label}</button>)}</div>
@@ -1127,7 +1216,7 @@ export default function Workspace({ data }: {
               const RolePill = ({ person }: { person: User }) => person.id === u.id
                   ? <Badge>{roleName(person)}</Badge>
                   : <span className={`role-pill role-${roleTone(person)}`}>{roleName(person)}</span>;
-              const TeamActions = ({ person }: { person: User }) => <div className="team-actions"><button type="button" className="kebab-button" aria-label={`Actions for ${person.name}`} title="Actions" aria-haspopup="menu" aria-expanded={teamMenuId === person.id} onClick={(e) => { if (teamMenuId === person.id) { setTeamMenuId(null); return; } const rect = e.currentTarget.getBoundingClientRect(); setTeamMenuPos({ top: rect.bottom + 6, left: rect.right - 180 }); setTeamMenuId(person.id); }}>⋮</button>{teamMenuId === person.id && teamMenuPos && <><div className="row-menu-backdrop" onClick={() => setTeamMenuId(null)}/><div className="row-menu-dropdown" role="menu" style={{ top: teamMenuPos.top, left: teamMenuPos.left }}><button type="button" role="menuitem" onClick={() => { setTeamMenuId(null); setDialog(person.role === "patient" ? { kind: "patient", patient: person } : { kind: "staffUser", user: person }); }}>View profile</button>{person.id !== u.id && <><button type="button" role="menuitem" onClick={() => { setTeamMenuId(null); setDialog(person.role === "patient" ? { kind: "editPatient", patient: person } : { kind: "editStaffUser", user: person }); }}>Edit user</button><button type="button" role="menuitem" onClick={() => { setTeamMenuId(null); setDialog({ kind: "reset", user: person }); }}>Reset password</button><button type="button" role="menuitem" className="danger" disabled={pending} onClick={() => { setTeamMenuId(null); action("toggleUser", { id: person.id }, false); }}>{person.active ? "Deactivate account" : "Reactivate account"}</button>{isAdmin && person.role !== "patient" && <button type="button" role="menuitem" className="danger" onClick={() => { setTeamMenuId(null); setDeleteStaffTarget({ id: person.id, name: person.name }); }}>Delete account</button>}</>}</div></>}</div>;
+              const TeamActions = ({ person }: { person: User }) => <div className="team-actions"><button type="button" className="kebab-button" aria-label={`Actions for ${person.name}`} title="Actions" aria-haspopup="menu" aria-expanded={teamMenuId === person.id} onClick={(e) => { if (teamMenuId === person.id) { setTeamMenuId(null); return; } const rect = e.currentTarget.getBoundingClientRect(); setTeamMenuPos({ top: rect.bottom + 6, left: rect.right - 180 }); setTeamMenuId(person.id); }}>⋮</button>{teamMenuId === person.id && teamMenuPos && <><div className="row-menu-backdrop" onClick={() => setTeamMenuId(null)}/><div className="row-menu-dropdown" role="menu" style={{ top: teamMenuPos.top, left: teamMenuPos.left }}><button type="button" role="menuitem" onClick={() => { setTeamMenuId(null); setDialog(person.role === "patient" ? { kind: "patient", patient: person } : { kind: "staffUser", user: person }); }}>View profile</button>{person.id !== u.id && <><button type="button" role="menuitem" onClick={() => { setTeamMenuId(null); setDialog(person.role === "patient" ? { kind: "editPatient", patient: person } : { kind: "editStaffUser", user: person }); }}>Edit user</button><button type="button" role="menuitem" onClick={() => { setTeamMenuId(null); setDialog({ kind: "reset", user: person }); }}>Reset password</button><button type="button" role="menuitem" className="danger" disabled={pending} onClick={() => { setTeamMenuId(null); action("toggleUser", { id: person.id }, false); }}>{person.active ? "Deactivate account" : "Reactivate account"}</button>{isAdmin && person.role !== "patient" && <button type="button" role="menuitem" className="danger" onClick={() => { setTeamMenuId(null); openConfirmation(setDeleteStaffTarget, { id: person.id, name: person.name }); }}>Delete account</button>}</>}</div></>}</div>;
               const roleFilterOptions = ["all", "Administrator", "Physiotherapist", "Psychologist", "Patient"];
               return <section className="team-access-screen refined-screen">
                 <button type="button" className="button primary team-mobile-add" onClick={() => setDialog({ kind: "user" })}><Plus size={17}/>Add User</button>
@@ -1193,7 +1282,8 @@ export default function Workspace({ data }: {
               const notificationTabs = [["all", "All"], ["appointments", "Appointments"], ["reports", "Reports"], ["system", "System Updates"]];
               return <section className="notifications-screen refined-screen"><div className="settings-leaf-accent" aria-hidden="true" /><div className="notifications-toolbar"><div className="notification-tabs">{notificationTabs.map(([value, label]) => <button type="button" key={value} className={notificationCategory === value ? "selected" : ""} onClick={() => setNotificationCategory(value)}>{label}</button>)}</div><div className="notification-tools"><select value={notificationTimeFilter} onChange={(event) => setNotificationTimeFilter(event.target.value)} aria-label="Notification read filter"><option value="all">All</option><option value="unread">Unread</option><option value="read">Read</option></select><button className="text-button" disabled={pending} onClick={() => action("read", { id: "" }, false)}><Check size={16}/>Mark all as read</button></div></div><section className="notifications-list-card">{filteredNotifications.length ? filteredNotifications.map((item) => { const kind = notificationKind(item); const Icon = kind === "reports" ? FileText : kind === "system" ? Settings : CalendarDays; return <article className={"notification-item " + (!item.is_read ? "unread" : "")} key={item.id} role={!item.is_read ? "button" : undefined} tabIndex={!item.is_read ? 0 : undefined} onClick={() => !item.is_read && action("read", { id: item.id }, false)} onKeyDown={(e) => { if (!item.is_read && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); action("read", { id: item.id }, false); } }}><span className={"notification-kind-icon " + kind}><Icon size={20}/></span><div><h3>{item.title}</h3><p>{item.message}</p><small>{date(item.created_at, { day: "numeric", month: "short", year: "numeric" })}, {time(item.created_at)}</small></div>{!item.is_read && <button type="button" className="icon-button" aria-label="Mark as read" onClick={(e) => { e.stopPropagation(); action("read", { id: item.id }, false); }}><ChevronRight size={18}/></button>}</article>; }) : <Empty title="You are all caught up" description="Your clinic updates will appear here."/>}</section></section>;
             })()}
-          {tab === "settings" && (<section className="settings-screen refined-screen"><div className="settings-leaf-accent" aria-hidden="true" /><section className="settings-card personal-details-card"><div className="settings-card-head"><div className="settings-avatar-control"><label className="settings-avatar-button" htmlFor="settings-avatar-input" title={u.avatar ? "Change profile picture" : "Add profile picture"}><Avatar name={u.name} avatar={u.avatar} size="large"/><span className="settings-avatar-edit-badge" aria-hidden="true"><Camera size={12}/></span></label><input id="settings-avatar-input" type="file" accept="image/png,image/jpeg,image/webp" disabled={avatarPending} onChange={e => { const file = e.target.files?.[0]; if (file) uploadAvatar(file); e.target.value = ""; }}/>{u.avatar && <button type="button" className="settings-avatar-remove-btn" aria-label="Remove profile picture" title="Remove profile picture" disabled={avatarPending} onClick={removeAvatar}><X size={11}/></button>}</div><div><h3>Personal details</h3><p>Keep your contact details up to date. This information is used across your account.</p>{!isPatient && avatarError && <small className="form-error">{avatarError}</small>}</div></div><form action={formAction("profile")}><label>Full name<input name="name" defaultValue={u.name} required maxLength={200}/></label><label>Email address<input value={u.email} disabled readOnly/><small className="muted">Contact your clinic administrator to change your email address.</small></label><label>Phone number<input name="phone" type="tel" inputMode="numeric" pattern="[0-9]*" defaultValue={u.phone} onInput={e => { e.currentTarget.value = e.currentTarget.value.replace(/\D/g, "").slice(0, 10); }}/></label>{isPatient ? <label>Medical history<textarea name="history" defaultValue={u.history} rows={4} maxLength={5000}/></label> : <input name="history" type="hidden" value={u.history}/>}<button className="button primary full" disabled={pending}>Save profile</button></form></section><section className="settings-card password-security-card"><div className="settings-card-head"><span className="settings-card-icon blue"><ShieldCheck size={26}/></span><div><h3>Password & security</h3><p>Change your password to keep your account secure.</p></div></div><form onSubmit={retainOnError("password")}><label>Current password<span className="password-field-wrap"><input type={passwordVisible.current ? "text" : "password"} name="current" autoComplete="current-password" placeholder="Enter your current password" required/><button type="button" className="password-toggle-btn" aria-label={passwordVisible.current ? "Hide password" : "Show password"} onClick={() => setPasswordVisible(v => ({ ...v, current: !v.current }))}>{passwordVisible.current ? <EyeOff size={16}/> : <Eye size={16}/>}</button></span></label><label>New password<span className="password-field-wrap"><input type={passwordVisible.next ? "text" : "password"} name="next" autoComplete="new-password" minLength={8} maxLength={15} placeholder="Enter a new password" required onChange={e => { const confirmEl = e.currentTarget.form?.elements.namedItem("confirm") as HTMLInputElement | null; if (confirmEl && confirmEl.value) confirmEl.setCustomValidity(confirmEl.value === e.currentTarget.value ? "" : "Passwords do not match."); }}/><button type="button" className="password-toggle-btn" aria-label={passwordVisible.next ? "Hide password" : "Show password"} onClick={() => setPasswordVisible(v => ({ ...v, next: !v.next }))}>{passwordVisible.next ? <EyeOff size={16}/> : <Eye size={16}/>}</button></span></label><small className="muted">Use at least 8 characters, including letters and numbers.</small><label>Confirm new password<span className="password-field-wrap"><input type={passwordVisible.confirm ? "text" : "password"} name="confirm" autoComplete="new-password" minLength={8} maxLength={15} placeholder="Confirm your new password" required onChange={e => { const nextEl = e.currentTarget.form?.elements.namedItem("next") as HTMLInputElement | null; e.currentTarget.setCustomValidity(nextEl && nextEl.value === e.currentTarget.value ? "" : "Passwords do not match."); }}/><button type="button" className="password-toggle-btn" aria-label={passwordVisible.confirm ? "Hide password" : "Show password"} onClick={() => setPasswordVisible(v => ({ ...v, confirm: !v.confirm }))}>{passwordVisible.confirm ? <EyeOff size={16}/> : <Eye size={16}/>}</button></span></label><button className="button secondary full" disabled={pending}>Update password</button></form></section>{isDoctor && (u.specialty === "physiotherapist" || u.specialty === "psychologist") && <section className="settings-card practitioner-branding-card"><div className="settings-card-head"><span className="settings-card-icon mint"><FileText size={26}/></span><div><h3>Practice / Report Logo</h3><p>Used on generated reports and invoices. MindSpine branding is used when no custom logo is uploaded.</p></div></div><div className="branding-logo-preview">{u.practitioner_logo ? <img src={u.practitioner_logo} alt="Current practice logo" /> : <span>MindSpine</span>}</div><div className="branding-logo-actions"><label className="button secondary" htmlFor="settings-logo-input">{u.practitioner_logo ? "Replace Logo" : "Upload Logo"}<input id="settings-logo-input" type="file" accept="image/png,image/jpeg" hidden disabled={logoPending} onChange={e => { const file=e.target.files?.[0]; if(file) uploadLogo(file); e.target.value=""; }}/></label>{u.practitioner_logo && <button type="button" className="button danger" disabled={logoPending} onClick={removeLogo}>Remove Logo</button>}</div>{logoError && <small className="form-error">{logoError}</small>}</section>}{isAdmin && <section className="settings-card admin-settings-card"><SectionHead title="Clinic settings"/><form action={formAction("settings")}><label>Clinic name<input name="clinicName" defaultValue={data.settings.clinicName} required/></label><label>Address<input name="address" defaultValue={data.settings.address} required/></label><label>Patient cancellation notice in hours<input name="cancellationHours" type="number" min={0} max={168} defaultValue={data.settings.cancellationHours} required/></label><button className="button primary full" disabled={pending}>Save clinic settings</button></form></section>}</section>)}
+      {tab === "settings" && !isPatient && <AppointmentTypes key={typesClinician} data={data} initialClinician={typesClinician}/>}
+          {tab === "settings" && (<section className="settings-screen refined-screen"><div className="settings-leaf-accent" aria-hidden="true" /><section className="settings-card personal-details-card"><div className="settings-card-head"><div className="settings-avatar-control"><label className="settings-avatar-button" htmlFor="settings-avatar-input" title={u.avatar ? "Change profile picture" : "Add profile picture"}><Avatar name={u.name} avatar={u.avatar} size="large"/><span className="settings-avatar-edit-badge" aria-hidden="true"><Camera size={12}/></span></label><input id="settings-avatar-input" type="file" accept="image/png,image/jpeg,image/webp" disabled={avatarPending} onChange={e => { const file = e.target.files?.[0]; if (file) uploadAvatar(file); e.target.value = ""; }}/>{u.avatar && <button type="button" className="settings-avatar-remove-btn" aria-label="Remove profile picture" title="Remove profile picture" disabled={avatarPending} onClick={removeAvatar}><X size={11}/></button>}</div><div><h3>Personal details</h3><p>Keep your contact details up to date. This information is used across your account.</p>{!isPatient && avatarError && <small className="form-error">{avatarError}</small>}</div></div><form ref={profileValidation.form} noValidate onSubmit={submitAccountForm(profileValidation,"profile")}><label>Full name<input {...profileValidation.props('name')} name="name" defaultValue={u.name} required maxLength={200}/>{profileValidation.error('name')}</label><label>Email address<input value={u.email} disabled readOnly/><small className="muted">Contact your clinic administrator to change your email address.</small></label><label>Phone number<input {...profileValidation.props('phone')} name="phone" type="tel" maxLength={30} defaultValue={u.phone}/>{profileValidation.error('phone')}</label>{isPatient ? <label>Medical history<textarea {...profileValidation.props('history')} name="history" defaultValue={u.history} rows={4} maxLength={5000}/>{profileValidation.error('history')}</label> : <input {...profileValidation.props('history')} name="history" type="hidden" value={u.history}/>}<button className="button primary full" disabled={pending}>Save profile</button></form></section><section className="settings-card password-security-card"><div className="settings-card-head"><span className="settings-card-icon blue"><ShieldCheck size={26}/></span><div><h3>Password & security</h3><p>Change your password to keep your account secure.</p></div></div><form ref={passwordValidation.form} noValidate onSubmit={submitAccountForm(passwordValidation,"password")}><label>Current password<span className="password-field-wrap"><input type={passwordVisible.current ? "text" : "password"} name="current" autoComplete="current-password" placeholder="Enter your current password" required/><button type="button" className="password-toggle-btn" aria-label={passwordVisible.current ? "Hide password" : "Show password"} onClick={() => setPasswordVisible(v => ({ ...v, current: !v.current }))}>{passwordVisible.current ? <EyeOff size={16}/> : <Eye size={16}/>}</button></span></label><label>New password<span className="password-field-wrap"><input type={passwordVisible.next ? "text" : "password"} name="next" autoComplete="new-password" minLength={8} maxLength={15} placeholder="Enter a new password" required onChange={e => { const confirmEl = e.currentTarget.form?.elements.namedItem("confirm") as HTMLInputElement | null; if (confirmEl && confirmEl.value) confirmEl.setCustomValidity(confirmEl.value === e.currentTarget.value ? "" : "Passwords do not match."); }}/><button type="button" className="password-toggle-btn" aria-label={passwordVisible.next ? "Hide password" : "Show password"} onClick={() => setPasswordVisible(v => ({ ...v, next: !v.next }))}>{passwordVisible.next ? <EyeOff size={16}/> : <Eye size={16}/>}</button></span></label><small className="muted">Use at least 8 characters, including letters and numbers.</small><label>Confirm new password<span className="password-field-wrap"><input type={passwordVisible.confirm ? "text" : "password"} name="confirm" autoComplete="new-password" minLength={8} maxLength={15} placeholder="Confirm your new password" required onChange={e => { const nextEl = e.currentTarget.form?.elements.namedItem("next") as HTMLInputElement | null; e.currentTarget.setCustomValidity(nextEl && nextEl.value === e.currentTarget.value ? "" : "Passwords do not match."); }}/><button type="button" className="password-toggle-btn" aria-label={passwordVisible.confirm ? "Hide password" : "Show password"} onClick={() => setPasswordVisible(v => ({ ...v, confirm: !v.confirm }))}>{passwordVisible.confirm ? <EyeOff size={16}/> : <Eye size={16}/>}</button></span></label><button className="button secondary full" disabled={pending}>Update password</button></form></section>{isDoctor && (u.specialty === "physiotherapist" || u.specialty === "psychologist") && <section className="settings-card practitioner-branding-card"><div className="settings-card-head"><span className="settings-card-icon mint"><FileText size={26}/></span><div><h3>Practice / Report Logo</h3><p>Used on generated reports and invoices. MindSpine branding is used when no custom logo is uploaded.</p></div></div><div className="branding-logo-preview">{u.practitioner_logo ? <img src={u.practitioner_logo} alt="Current practice logo" /> : <span>MindSpine</span>}</div><div className="branding-logo-actions"><label className="button secondary" htmlFor="settings-logo-input">{u.practitioner_logo ? "Replace Logo" : "Upload Logo"}<input id="settings-logo-input" type="file" accept="image/png,image/jpeg" hidden disabled={logoPending} onChange={e => { const file=e.target.files?.[0]; if(file) uploadLogo(file); e.target.value=""; }}/></label>{u.practitioner_logo && <button type="button" className="button danger" disabled={logoPending} onClick={removeLogo}>Remove Logo</button>}</div>{logoError && <small className="form-error">{logoError}</small>}</section>}{isAdmin && <section className="settings-card admin-settings-card"><SectionHead title="Clinic settings"/><form ref={clinicValidation.form} noValidate onSubmit={submitAccountForm(clinicValidation,"settings")}><label>Clinic name<input {...clinicValidation.props("clinicName")} name="clinicName" defaultValue={data.settings.clinicName} required/>{clinicValidation.error("clinicName")}</label><label>Address<input {...clinicValidation.props("address")} name="address" defaultValue={data.settings.address} required/>{clinicValidation.error("address")}</label><label>Patient cancellation notice in hours<input {...clinicValidation.props("cancellationHours")} name="cancellationHours" type="number" min={0} max={168} defaultValue={data.settings.cancellationHours} required/>{clinicValidation.error("cancellationHours")}</label><button className="button primary full" disabled={pending}>Save clinic settings</button></form></section>}</section>)}
           <footer className="workspace-footer">
             <span>
               MindSpine <i /> Care, connected.
@@ -1258,43 +1348,17 @@ export default function Workspace({ data }: {
           {toast && (<p className={toast.ok ? "form-success" : "form-error"} role={toast.ok ? "status" : "alert"}>
               {toast.message}
             </p>)}
-          {dialog.kind === "book" && (<><form className="care-form appointment-form" action={(f) => {
-                    const slotId = String(f.get("slotId") || selectedSlotId);
-                    if (dialog.appointment)
-                        action("appointment", {
-                            id: dialog.appointment.id,
-                            action: "reschedule",
-                            slotId,
-                        });
-                    else if (bookReturnPatient) {
-                        setToast(null);
-                        start(async () => {
-                            const result = await mutate("book", {
-                                slotId,
-                                patientId: String(f.get("patientId") || u.id),
-                                service: String(f.get("service")),
-                                reason: String(f.get("reason") || ""),
-                            });
-                            setToast(result);
-                            if (result.ok) {
-                                router.refresh();
-                                setDialog({ kind: "patient", patient: bookReturnPatient });
-                            }
-                        });
-                    }
-                    else
-                        action("book", {
-                            slotId,
-                            patientId: String(f.get("patientId") || u.id),
-                            service: String(f.get("service")),
-                            reason: String(f.get("reason") || ""),
-                        });
-                }}>
+          {dialog.kind === "book" && (<><form ref={accountValidation.form} noValidate className="care-form appointment-form" onSubmit={submitAccountForm(accountValidation,dialog.appointment?'appointment':'book', f=>dialog.appointment ? {id:dialog.appointment.id,action:'reschedule',slotId:f.get('slotId')} : {slotId:f.get('slotId'),patientId:isPatient?u.id:selectedPatientId,service:f.get('service')||'',reason:f.get('reason')||''},()=>setDialog(bookReturnPatient && !dialog.appointment ? {kind:'patient',patient:bookReturnPatient}:null),()=>({
+                ...(!dialog.appointment && !isPatient && !selectedPatientId ? {patientId:'Select a patient.'}:{}),
+                ...(!chosenPractitioner ? {practitionerId:'Select a clinician.'}:{}),
+                ...(!selectedSlotStillValid ? {slotId:'Select a date and available time.'}:{}),
+          }))}>
               {!dialog.appointment && !isPatient && (<div className="patient-combobox">
                   <label htmlFor="appointment-patient-search">Patient <span aria-hidden="true">*</span></label>
                   <div className="patient-search-wrap" role="combobox" aria-expanded="true" aria-controls="appointment-patient-options">
                     <Search size={18}/>
-                    <input id="appointment-patient-search" type="search" value={patientQuery} onChange={(event) => { setPatientQuery(event.target.value); if (selectedPatient && event.target.value !== selectedPatient.name) setSelectedPatientId(""); }} placeholder="Search and select a patient..." autoComplete="off" />
+                    <input {...accountValidation.props("patientId")} id="appointment-patient-search" type="search" value={patientQuery} onChange={(event) => { setPatientQuery(event.target.value); if (selectedPatient && event.target.value !== selectedPatient.name) setSelectedPatientId(""); }} placeholder="Search and select a patient..." autoComplete="off" />
+                    {accountValidation.error("patientId")}
                   </div>
                   <input type="hidden" name="patientId" value={selectedPatientId} required/>
                   <div className="patient-options" id="appointment-patient-options" role="listbox">
@@ -1325,7 +1389,8 @@ export default function Workspace({ data }: {
                     <label htmlFor="appointment-clinician-search">Clinician <span aria-hidden="true">*</span></label>
                     <div className="patient-search-wrap" role="combobox" aria-expanded="true" aria-controls="appointment-clinician-options">
                       <Search size={18}/>
-                      <input id="appointment-clinician-search" type="search" value={clinicianQuery} onChange={(event) => { setClinicianQuery(event.target.value); if (chosenPractitioner) setChosenPractitioner(""); }} placeholder="Search and select a clinician..." autoComplete="off"/>
+                      <input {...accountValidation.props("practitionerId")} id="appointment-clinician-search" type="search" value={clinicianQuery} onChange={(event) => { setClinicianQuery(event.target.value); if (chosenPractitioner) setChosenPractitioner(""); }} placeholder="Search and select a clinician..." autoComplete="off"/>
+                      {accountValidation.error("practitionerId")}
                     </div>
                     <div className="patient-options" id="appointment-clinician-options" role="listbox">
                       {clinicianMatches.map((p) => {
@@ -1347,23 +1412,16 @@ export default function Workspace({ data }: {
                 </select>
               </label>}
               {!dialog.appointment && (<label>
-                  Appointment type
-                  <select aria-label="Appointment type" name="service" required>
-                    <option value="Physiotherapy session">Physiotherapy session · Rs 1,000</option>
-                    <option value="Initial consultation">
-                      Initial consultation · Rs 1,500
-                    </option>
-                    <option value="Chiropractic adjustment">
-                      Chiropractic adjustment · Rs 1,000
-                    </option>
-                    <option value="Progress review">
-                      Progress review · Rs 800
-                    </option>
+                  Appointment type {(!isPatient && (isAdmin || chosenPractitioner === u.id)) && <button type="button" className="text-button" onClick={()=>{setTypesClinician(chosenPractitioner);setDialog(null);navigate('settings');}}>Manage Types</button>}
+                  <select {...accountValidation.props("service")} key={chosenPractitioner} aria-label="Appointment type" name="service" required disabled={!chosenPractitioner}>
+                    <option value="">Select appointment type</option>
+                    {data.services.filter(s=>s.active && s.practitioner_id===chosenPractitioner).map(s=><option key={s.id} value={s.id}>{s.name} · {money(s.amount)}</option>)}
                   </select>
+                  {accountValidation.error("service")}
                 </label>)}
               <div className="care-field calendar-field">
                 <span className="care-label">Date <span aria-hidden="true">*</span></span>
-                <div className="availability-calendar" role="group" aria-label="Available appointment dates">
+                <div className={`availability-calendar ${calendarClassName}`} role="group" aria-label="Available appointment dates">
                   <div className="availability-calendar-head">
                     <strong>{date(calendarStart.toISOString(), { month: "long", year: "numeric" })}</strong>
                     <span className="calendar-nav" aria-label="Calendar month controls">
@@ -1395,9 +1453,10 @@ export default function Workspace({ data }: {
                   </div>
                 </div>
               </div>
-              <div className="time-slot-field">
+              <div tabIndex={-1} {...accountValidation.props("slotId")} className="time-slot-field">
                 <div className="time-slot-head"><strong>Available Time Slots{chosenDayLabel ? ` · ${chosenDayLabel}` : ""}</strong>{chosenDay && <span>{validSlots.length} slots available</span>}</div>
                 <input type="hidden" name="slotId" value={selectedSlotStillValid ? selectedSlotId : ""} required/>
+                {accountValidation.error("slotId")}
                 <div className="time-slot-grid" role="group" aria-label="Available time slots">
                   {chosenDay ? validSlots.length ? validSlots.map((slot) => (<button key={slot.id} type="button" className={selectedSlotId === slot.id ? "selected" : ""} onClick={() => setSelectedSlotId(slot.id)} aria-pressed={selectedSlotId === slot.id}>{time(slot.starts_at)}</button>)) : <p>No available time slots for this date.</p> : <p>Select an available date to see time slots.</p>}
                 </div>
@@ -1405,7 +1464,8 @@ export default function Workspace({ data }: {
               </div>
               {!dialog.appointment && (<label>
                   Reason for visit <span className="muted">(optional)</span>
-                  <textarea name="reason" rows={3} maxLength={1000} placeholder="Anything you’d like your practitioner to know?"/>
+                  <textarea {...accountValidation.props("reason")} name="reason" rows={3} maxLength={1000} placeholder="Anything you’d like your practitioner to know?"/>
+                  {accountValidation.error("reason")}
                 </label>)}
               <p className="form-note">
                 {dialog.appointment
@@ -1488,8 +1548,8 @@ export default function Workspace({ data }: {
                 </button>
               </div>
             </form>)}
-          {dialog.kind === "note" && <ClinicalForm appointments={data.appointments} patients={data.patients} specialty={u.specialty} clinicianName={u.name} pending={pending} onSave={payload => action("note",payload)} onCancel={() => { setDialog(null); navigate("records"); }} editNote={dialog.note ? { id: dialog.note.id, patientId: dialog.note.patient_id, appointmentId: dialog.note.appointment_id || "", diagnosis: dialog.note.diagnosis, notes: dialog.note.notes, plan: dialog.note.plan, published: !!dialog.note.published, assessment: readAssessment(dialog.note.assessment_json) || undefined } : undefined} />}
-          {dialog.kind === "progressEntry" && <ProgressEntryForm note={dialog.note} editIndex={dialog.index} patient={patientById(dialog.note.patient_id)} appointments={data.appointments} clinicianName={dialog.note.practitioner} specialty={data.practitioners.find((p) => p.id === dialog.note.practitioner_id)?.specialty} pending={pending} onCancel={() => setDialog({ kind: "clinicalRecord", note: dialog.note })} onSave={payload => { setToast(null); start(async () => { const result = await mutate("progressEntry", payload); setToast(result); if (result.ok) { router.refresh(); setClinicalDetailTab("progress"); setClinicalCompactTab("progress"); setDialog({ kind: "clinicalRecord", note: dialog.note }); } }); }} />}
+          {dialog.kind === "note" && <ClinicalForm fieldErrors={toast?.fieldErrors} appointments={data.appointments} patients={data.patients} specialty={u.specialty} clinicianName={u.name} pending={pending} onSave={payload => action("note",payload)} onCancel={() => { setDialog(null); navigate("records"); }} editNote={dialog.note ? { id: dialog.note.id, patientId: dialog.note.patient_id, appointmentId: dialog.note.appointment_id || "", diagnosis: dialog.note.diagnosis, notes: dialog.note.notes, plan: dialog.note.plan, published: !!dialog.note.published, assessment: readAssessment(dialog.note.assessment_json) || undefined } : undefined} />}
+          {dialog.kind === "progressEntry" && <ProgressEntryForm fieldErrors={toast?.fieldErrors} note={dialog.note} editIndex={dialog.index} patient={patientById(dialog.note.patient_id)} appointments={data.appointments} clinicianName={dialog.note.practitioner} specialty={data.practitioners.find((p) => p.id === dialog.note.practitioner_id)?.specialty} pending={pending} onCancel={() => setDialog({ kind: "clinicalRecord", note: dialog.note })} onSave={payload => { setToast(null); start(async () => { const result = await mutate("progressEntry", payload).catch(()=>({ok:false,message:"Unable to save. Check your connection and try again.",fieldErrors:undefined})); setToast(result); if (result.ok) { router.refresh(); setClinicalDetailTab("progress"); setClinicalCompactTab("progress"); setDialog({ kind: "clinicalRecord", note: dialog.note }); } }); }} />}
           {dialog.kind === "clinicalRecord" && (() => {
             const n = data.notes.find((x) => x.id === dialog.note.id) || dialog.note;
             const patient = patientById(n.patient_id);
@@ -1596,33 +1656,34 @@ export default function Workspace({ data }: {
               </>}
             </div>;
           })()}
-          {dialog.kind === "appointment" && (() => { const appointmentPatient = patientById(dialog.appointment.patient_id); const appointmentNotes = data.notes.filter((note) => note.appointment_id === dialog.appointment.id || note.patient_id === dialog.appointment.patient_id); const invoice = data.invoices.find((item) => item.appointment_id === dialog.appointment.id); return <div className="appointment-detail-view"><div className="detail-hero appointment-detail-hero"><div className="person detail-person"><Avatar name={dialog.appointment.patient} size="large"/><div><h3>{dialog.appointment.patient}</h3><p>{appointmentPatient ? patientCode(appointmentPatient) : dialog.appointment.patient_id}</p><small>{appointmentPatient?.email || "No email recorded"}</small><small>{appointmentPatient?.phone || "No phone number recorded"}</small></div></div><div className="appointment-summary-grid"><span><CalendarDays size={19}/><small>Appointment ID</small><strong>{appointmentCode(dialog.appointment)}</strong></span><span><ClipboardList size={19}/><small>Appointment Type</small><strong>{dialog.appointment.service}</strong></span><span><Users size={19}/><small>Clinician</small><strong>{dialog.appointment.practitioner}</strong></span><span><CalendarCheck size={19}/><small>Date</small><strong>{date(dialog.appointment.starts_at, { day: "2-digit", month: "short", year: "numeric" })}</strong></span><span><Clock3 size={19}/><small>Time</small><strong>{time(dialog.appointment.starts_at)} - {time(appointmentEnd(dialog.appointment))}</strong></span></div><Badge tone={isOverdue(dialog.appointment) ? "overdue" : dialog.appointment.status}>{isOverdue(dialog.appointment) ? "Overdue" : dialog.appointment.status === "confirmed" ? "Confirmed" : dialog.appointment.status}</Badge></div><div className="detail-grid appointment-detail-grid"><section className="detail-card"><div className="detail-card-head"><Users size={19}/><h3>Patient Snapshot</h3></div><dl><dt>Full Name</dt><dd>{dialog.appointment.patient}</dd><dt>Patient ID</dt><dd>{appointmentPatient ? patientCode(appointmentPatient) : dialog.appointment.patient_id}</dd><dt>Email</dt><dd>{appointmentPatient?.email || "Not provided"}</dd><dt>Phone</dt><dd>{appointmentPatient?.phone || "Not provided"}</dd><dt>Date of Birth</dt><dd>{appointmentPatient?.date_of_birth ? date(appointmentPatient.date_of_birth, { day: "2-digit", month: "short", year: "numeric" }) : "Not provided"}</dd><dt>Gender</dt><dd>{appointmentPatient?.gender || "Not provided"}</dd></dl></section><section className="detail-card"><div className="detail-card-head"><FileText size={19}/><h3>Reason for Visit</h3></div><p className="soft-note">{dialog.appointment.reason || "No reason recorded for this visit."}</p></section><section className="detail-card"><div className="detail-card-head"><ClipboardList size={19}/><h3>Notes / Clinical Context</h3></div><p className="soft-note">{appointmentNotes[0]?.notes || "No clinical context recorded yet."}</p></section><section className="detail-card"><div className="detail-card-head"><Clock3 size={19}/><h3>Appointment Timeline</h3></div><div className="timeline-list"><span><Check size={16}/><strong>Booked</strong><small>{date(dialog.appointment.created_at)} · {time(dialog.appointment.created_at)}</small></span><span><Check size={16}/><strong>{dialog.appointment.status === "cancelled" ? "Cancelled" : "Confirmed"}</strong><small>{dialog.appointment.status === "completed" ? "Visit completed" : "Current status"}</small></span></div></section><section className="detail-card"><div className="detail-card-head"><CreditCard size={19}/><h3>Payment / Fee</h3></div><dl><dt>Consultation Fee</dt><dd>{money(dialog.appointment.amount)}</dd><dt>Payment Status</dt><dd><Badge tone={invoice?.status || "unpaid"}>{invoice?.status || "Pending"}</Badge></dd><dt>Payment Method</dt><dd>{invoice?.payment_reference || "Offline / Clinic"}</dd></dl></section><section className="detail-card"><div className="detail-card-head"><FileText size={19}/><h3>Additional Information</h3></div><dl><dt>Created By</dt><dd>Clinic Reception</dd><dt>Source</dt><dd>MindSpine Booking</dd><dt>Last Updated</dt><dd>{toDMY(dialog.appointment.updated_at)}</dd></dl></section></div><div className="detail-actions-bar">{dialog.appointment.status === "confirmed" && new Date(dialog.appointment.starts_at) <= now && !isPatient && <button className="button secondary" disabled={pending} onClick={() => action("appointment", { id: dialog.appointment.id, action: "complete" })}><Check size={16}/>Mark Completed</button>}{!isPatient && dialog.appointment.status === "confirmed" && <button className="button secondary" onClick={() => { const a = dialog.appointment; setDialog(null); setEditApptTarget(a); }}><Pencil size={16}/>Edit Entry</button>}{dialog.appointment.status !== "completed" && <button className="button primary" onClick={() => openBook(dialog.appointment)}><CalendarDays size={16}/>Reschedule</button>}{dialog.appointment.status === "confirmed" && <button className="button danger" onClick={() => setDialog({ kind: "cancel", appointment: dialog.appointment })}><X size={16}/>Cancel Appointment</button>}{!isPatient && dialog.appointment.status !== "completed" && <button className="button danger" onClick={() => { const a = dialog.appointment; setDialog(null); setDeleteApptTarget({ id: a.id, label: a.service + " · " + a.patient }); }}><Trash2 size={16}/>Delete Entry</button>}</div></div>; })()}
+          {dialog.kind === "appointment" && (() => { const appointmentPatient = patientById(dialog.appointment.patient_id); const appointmentNotes = data.notes.filter((note) => note.appointment_id === dialog.appointment.id || note.patient_id === dialog.appointment.patient_id); const invoice = data.invoices.find((item) => item.appointment_id === dialog.appointment.id); return <div className="appointment-detail-view"><div className="detail-hero appointment-detail-hero"><div className="person detail-person"><Avatar name={dialog.appointment.patient} size="large"/><div><h3>{dialog.appointment.patient}</h3><p>{appointmentPatient ? patientCode(appointmentPatient) : dialog.appointment.patient_id}</p><small>{appointmentPatient?.email || "No email recorded"}</small><small>{appointmentPatient?.phone || "No phone number recorded"}</small></div></div><div className="appointment-summary-grid"><span><CalendarDays size={19}/><small>Appointment ID</small><strong>{appointmentCode(dialog.appointment)}</strong></span><span><ClipboardList size={19}/><small>Appointment Type</small><strong>{dialog.appointment.service}</strong></span><span><Users size={19}/><small>Clinician</small><strong>{dialog.appointment.practitioner}</strong></span><span><CalendarCheck size={19}/><small>Date</small><strong>{date(dialog.appointment.starts_at, { day: "2-digit", month: "short", year: "numeric" })}</strong></span><span><Clock3 size={19}/><small>Time</small><strong>{time(dialog.appointment.starts_at)} - {time(appointmentEnd(dialog.appointment))}</strong></span></div><Badge tone={isOverdue(dialog.appointment) ? "overdue" : dialog.appointment.status}>{isOverdue(dialog.appointment) ? "Overdue" : dialog.appointment.status === "confirmed" ? "Confirmed" : dialog.appointment.status}</Badge></div><div className="detail-grid appointment-detail-grid"><section className="detail-card"><div className="detail-card-head"><Users size={19}/><h3>Patient Snapshot</h3></div><dl><dt>Full Name</dt><dd>{dialog.appointment.patient}</dd><dt>Patient ID</dt><dd>{appointmentPatient ? patientCode(appointmentPatient) : dialog.appointment.patient_id}</dd><dt>Email</dt><dd>{appointmentPatient?.email || "Not provided"}</dd><dt>Phone</dt><dd>{appointmentPatient?.phone || "Not provided"}</dd><dt>Date of Birth</dt><dd>{appointmentPatient?.date_of_birth ? date(appointmentPatient.date_of_birth, { day: "2-digit", month: "short", year: "numeric" }) : "Not provided"}</dd><dt>Gender</dt><dd>{appointmentPatient?.gender || "Not provided"}</dd></dl></section><section className="detail-card"><div className="detail-card-head"><FileText size={19}/><h3>Reason for Visit</h3></div><p className="soft-note">{dialog.appointment.reason || "No reason recorded for this visit."}</p></section><section className="detail-card"><div className="detail-card-head"><ClipboardList size={19}/><h3>Notes / Clinical Context</h3></div><p className="soft-note">{appointmentNotes[0]?.notes || "No clinical context recorded yet."}</p></section><section className="detail-card"><div className="detail-card-head"><Clock3 size={19}/><h3>Appointment Timeline</h3></div><div className="timeline-list"><span><Check size={16}/><strong>Booked</strong><small>{date(dialog.appointment.created_at)} · {time(dialog.appointment.created_at)}</small></span><span><Check size={16}/><strong>{dialog.appointment.status === "cancelled" ? "Cancelled" : "Confirmed"}</strong><small>{dialog.appointment.status === "completed" ? "Visit completed" : "Current status"}</small></span></div></section><section className="detail-card"><div className="detail-card-head"><CreditCard size={19}/><h3>Payment / Fee</h3></div><dl><dt>Consultation Fee</dt><dd>{money(dialog.appointment.amount)}</dd><dt>Payment Status</dt><dd><Badge tone={invoice?.status || "unpaid"}>{invoice?.status || "Pending"}</Badge></dd><dt>Payment Method</dt><dd>{invoice?.payment_reference || "Offline / Clinic"}</dd></dl></section><section className="detail-card"><div className="detail-card-head"><FileText size={19}/><h3>Additional Information</h3></div><dl><dt>Created By</dt><dd>Clinic Reception</dd><dt>Source</dt><dd>MindSpine Booking</dd><dt>Last Updated</dt><dd>{toDMY(dialog.appointment.updated_at)}</dd></dl></section></div><div className="detail-actions-bar">{dialog.appointment.status === "confirmed" && new Date(dialog.appointment.starts_at) <= now && !isPatient && <button className="button secondary" disabled={pending} onClick={() => action("appointment", { id: dialog.appointment.id, action: "complete" })}><Check size={16}/>Mark Completed</button>}{!isPatient && dialog.appointment.status === "confirmed" && <button className="button secondary" onClick={() => { const a = dialog.appointment; setDialog(null); setEditApptTarget(a); }}><Pencil size={16}/>Edit Entry</button>}{dialog.appointment.status !== "completed" && <button className="button primary" onClick={() => openBook(dialog.appointment)}><CalendarDays size={16}/>Reschedule</button>}{dialog.appointment.status === "confirmed" && <button className="button danger" onClick={() => setDialog({ kind: "cancel", appointment: dialog.appointment })}><X size={16}/>Cancel Appointment</button>}{!isPatient && dialog.appointment.status !== "completed" && <button className="button danger" onClick={() => { const a = dialog.appointment; setDialog(null); openConfirmation(setDeleteApptTarget, { id: a.id, label: a.service + " · " + a.patient }); }}><Trash2 size={16}/>Delete Entry</button>}</div></div>; })()}
           {dialog.kind === "invoice" && (() => {
               const invoice = data.invoices.find((item) => item.id === dialog.id);
               if (!invoice) return null;
-              return <form className="offline-payment-form" action={formAction("invoice", (f) => ({
+              return <form ref={accountValidation.form} noValidate className="offline-payment-form" onSubmit={submitAccountForm(accountValidation,"invoice", (f) => ({
                     id: dialog.id,
                     action: dialog.refund ? "refunded" : "paid",
+                    date: f.get("date"),
                     reference: [String(f.get("method") || "Cash"), String(f.get("date") || ""), String(f.get("reference") || "Clinic payment"), String(f.get("notes") || "")].filter(Boolean).join(" - "),
-                }))}>
+                }),()=>setDialog(null))}>
                 <div className="offline-payment-title"><span><CreditCard size={24}/></span><div><h3>{dialog.refund ? "Record Offline Refund" : "Record Offline Payment"}</h3><p>Record the payment received at your clinic for this invoice.</p></div></div>
                 <article className="offline-invoice-summary"><FileText size={26}/><div><strong>{invoice.id.toUpperCase()}</strong><small>{invoice.patient}</small><small>{invoice.service}</small><b>{money(invoice.amount)}</b></div><Badge tone={invoice.status}>{invoice.status}</Badge></article>
                 <div className="offline-payment-grid">
                   <div className="offline-static-field"><span className="field-label-text">Patient</span><strong>{invoice.patient}</strong></div>
                   <label>Payment Method<select name="method" defaultValue="Cash"><option>Cash</option><option>UPI</option><option>Card</option><option>Bank Transfer</option><option>Other</option></select></label>
                   <div className="offline-static-field"><span className="field-label-text">Invoice Number</span><strong>{invoice.id.toUpperCase()}</strong></div>
-                  <label>Payment Date<input name="date" type="date" max={todayIST} defaultValue={new Date(data.generatedAt).toISOString().slice(0, 10)} required/></label>
+                  <label>Payment Date<DatePicker {...accountValidation.props("date")} name="date"  max={todayIST} defaultValue={new Date(data.generatedAt).toISOString().slice(0, 10)} required/>{accountValidation.error("date")}</label>
                   <div className="offline-static-field"><span className="field-label-text">Amount (₹)</span><strong>{money(invoice.amount)}</strong></div>
-                  <label>Invoice Reference <span className="muted">(Optional)</span><input name="reference" placeholder="e.g. Receipt number" maxLength={120}/></label>
+                  <label>Invoice Reference <span className="muted">(Optional)</span><input {...accountValidation.props("reference")} name="reference" placeholder="e.g. Receipt number" maxLength={120}/>{accountValidation.error("reference")}</label>
                   <label className="offline-notes-field">Notes <span className="muted">(Optional)</span><textarea name="notes" rows={3} maxLength={200} placeholder="Paid at clinic reception."/></label>
                 </div>
                 <div className="offline-payment-actions"><button type="button" className="button secondary" onClick={() => setDialog(null)} disabled={pending}>Cancel</button><button className="button primary" disabled={pending}><Check size={16}/>{pending ? "Recording..." : dialog.refund ? "Record Refund" : "Record Payment"}</button></div>
               </form>;
             })()}
-          {dialog.kind === "reset" && (<form action={formAction("resetPassword", (f) => ({
+          {dialog.kind === "reset" && (<form ref={accountValidation.form} noValidate onSubmit={submitAccountForm(accountValidation,dialog.user.role === 'patient' && dialog.user.portal_access === 0 ? "enablePatientAccess" : "resetPassword", (f) => ({
                     id: dialog.user.id,
                     password: f.get("password"),
-                }))}>
+                }), () => setDialog(null))}>
               <p>
                 Set a new password for <strong>{dialog.user.name}</strong> after
                 verifying their identity through your clinic process. All their
@@ -1630,7 +1691,7 @@ export default function Workspace({ data }: {
               </p>
               <label>
                 New password
-                <input name="password" type="password" autoComplete="new-password" minLength={8} maxLength={15} required/>
+                <input {...accountValidation.props('password')} name="password" type="password" autoComplete="new-password" minLength={8} maxLength={15} required/>{accountValidation.error('password')}
               </label>
               <small className="muted password-hint">Use at least 8 characters, including letters and numbers.</small>
               <p className="form-note">
@@ -1641,7 +1702,24 @@ export default function Workspace({ data }: {
                 Reset password and sign out sessions
               </button>
             </form>)}
-          {dialog.kind === "user" && (dialog.role === "patient" ? (<form className="care-form patient-create-form" onSubmit={retainOnError("user")}>
+          {dialog.kind === "user" && (dialog.role === "patient" ? (<form ref={patientValidation.form} noValidate className="care-form patient-create-form" onSubmit={event => {
+              event.preventDefault();
+              if (pending) return;
+              setToast(null);
+              const native = patientValidation.nativeErrors();
+              if (Object.keys(native).length) { patientValidation.show(native); return; }
+              const payload = Object.fromEntries(new FormData(event.currentTarget));
+              start(async () => {
+                  try {
+                      const result = await mutate('user', payload).catch(()=>({ok:false,message:"Unable to save. Check your connection and try again.",fieldErrors:undefined}));
+                      patientValidation.show(result.fieldErrors ?? {});
+                      if (result.ok || !result.fieldErrors || Object.keys(result.fieldErrors).some(field => !['name','email','phone','date_of_birth','password'].includes(field))) setToast(result);
+                      if (result.ok) { setDialog(null); router.refresh(); }
+                  } catch {
+                      setToast({ok:false,message:'Unable to save the patient. Check your connection and try again.'});
+                  }
+              });
+          }}>
               <section className="care-form-card">
                 <div className="care-form-card-head">
                   <span className="care-form-icon"><Users size={25}/></span>
@@ -1655,19 +1733,23 @@ export default function Workspace({ data }: {
                 <div className="care-field-grid two-columns">
                   <label>
                     Full Name <span aria-hidden="true">*</span>
-                    <input name="name" placeholder="Enter full name" maxLength={200} required/>
+                    <input {...patientValidation.props('name')} name="name" placeholder="Enter full name" maxLength={200} required onChange={()=>patientValidation.clear('name')}/>
+                    {patientValidation.error('name')}
                   </label>
                   <label>
-                    Email <span aria-hidden="true">*</span>
-                    <input name="email" type="email" placeholder="Enter email address" pattern="[^@\s]+@[^@\s]+\.[^@\s]+" title="Enter a valid email address." maxLength={200} required/>
+                    Email <span className="muted">(Optional)</span>
+                    <input {...patientValidation.props('email')} name="email" type="email" placeholder="Enter email address" maxLength={200} onChange={()=>patientValidation.clear('email')}/>
+                    {patientValidation.error('email')}
                   </label>
                   <label>
-                    Phone <span className="muted">(Optional)</span>
-                    <input name="phone" type="tel" inputMode="numeric" pattern="[0-9]*" autoComplete="tel" placeholder="Enter phone number" onInput={e => { e.currentTarget.value = e.currentTarget.value.replace(/\D/g, "").slice(0, 10); }}/>
+                    Phone <span aria-hidden="true">*</span>
+                    <PatientPhone inputProps={{...patientValidation.props('phone'),onChange:()=>patientValidation.clear('phone')}}/>
+                    {patientValidation.error('phone')}
                   </label>
                   <label>
                     Date of Birth <span className="muted">(Optional)</span>
-                    <input name="date_of_birth" type="date" max={todayIST} aria-label="Date of Birth" />
+                    <DatePicker {...patientValidation.props('date_of_birth')} name="date_of_birth" max={todayIST} aria-label="Date of Birth" onChange={()=>patientValidation.clear('date_of_birth')}/>
+                    {patientValidation.error('date_of_birth')}
                   </label>
                   <label>
                     Gender <span className="muted">(Optional)</span>
@@ -1697,32 +1779,35 @@ export default function Workspace({ data }: {
                   <span className="care-form-icon"><ShieldCheck size={25}/></span>
                   <div>
                     <h3>Account Access</h3>
-                    <p>Set a temporary password for the patient portal.</p>
+                    <p>Optionally enable the patient portal.</p>
                   </div>
+                  <button type="button" role="switch" aria-label="Account Access" aria-checked={patientPortalAccess} className={accountAccessStyles.toggle} onClick={() => setPatientPortalAccess(value => !value)}><span className={accountAccessStyles.thumb}/></button>
                 </div>
-                <label>
+                <input type="hidden" name="portalAccess" value={patientPortalAccess ? 'on' : 'off'}/>
+                {patientPortalAccess && <><label>
                   Initial Password <span aria-hidden="true">*</span>
-                  <input name="password" type="password" autoComplete="new-password" minLength={8} maxLength={15} placeholder="Create an initial password" required/>
+                  <input {...patientValidation.props('password')} name="password" type="password" autoComplete="new-password" minLength={8} maxLength={15} placeholder="Create an initial password" required onChange={()=>patientValidation.clear('password')}/>
+                  {patientValidation.error('password')}
                 </label>
                 <p className="form-note care-security-note">
                   <strong>Use at least 8 characters, including letters and numbers.</strong>
                   <span>Share these credentials through your approved secure process. The user can change the password in Settings.</span>
-                </p>
+                </p></>}
               </section>
               <div className="care-modal-actions">
                 <button type="button" className="button secondary" onClick={() => setDialog(null)} disabled={pending}>Cancel</button>
                 <button className="button primary" disabled={pending}>{pending ? "Creating…" : "Create Patient"}</button>
               </div>
-            </form>) : (<form action={formAction("user")}>
+            </form>) : (<form ref={accountValidation.form} noValidate onSubmit={submitAccountForm(accountValidation,"user",undefined,()=>setDialog(null))}>
               <section className="account-create-grid">
                 <div className="account-create-column">
                   <section className="care-form-card account-profile-card">
                     <div className="care-form-card-head"><span className="care-form-icon"><Users size={25}/></span><div><h3>Profile</h3><p>Create the user profile and contact details.</p></div></div>
                     <label>Profile picture <span className="muted">(Optional)</span><input name="avatar_file" type="file" accept="image/png,image/jpeg" onChange={e => { const file=e.currentTarget.files?.[0]; const hidden=e.currentTarget.form?.elements.namedItem("avatar") as HTMLInputElement | null; readImageFile("newUserAvatar", MAX_IMAGE_MB, file, hidden, e.currentTarget); }}/><small className="muted upload-hint">Up to {MAX_IMAGE_MB} MB.</small>{imageWarnings.newUserAvatar && <small className="form-error">{imageWarnings.newUserAvatar}</small>}</label>
                     <input type="hidden" name="avatar"/>
-                    <label>Full Name <span aria-hidden="true">*</span><input name="name" placeholder="Enter full name" maxLength={200} required/></label>
-                    <label>Email Address <span aria-hidden="true">*</span><input name="email" type="email" placeholder="Enter email address" required/></label>
-                    <label>Phone Number <span className="muted">(Optional)</span><input name="phone" type="tel" inputMode="numeric" pattern="[0-9]*" autoComplete="tel" placeholder="Enter phone number" onInput={e => { e.currentTarget.value = e.currentTarget.value.replace(/\D/g, "").slice(0, 10); }}/></label>
+                    <label>Full Name <span aria-hidden="true">*</span><input {...accountValidation.props('name')} name="name" placeholder="Enter full name" maxLength={200} required/>{accountValidation.error('name')}</label>
+                    <label>Email Address <span aria-hidden="true">*</span><input {...accountValidation.props('email')} name="email" type="email" placeholder="Enter email address" required/>{accountValidation.error('email')}</label>
+                    <label>Phone Number <span className="muted">(Optional)</span><input {...accountValidation.props('phone')} name="phone" type="tel" maxLength={30} autoComplete="tel" placeholder="Enter phone number"/>{accountValidation.error('phone')}</label>
                   </section>
                 </div>
                 <div className="account-create-column">
@@ -1733,7 +1818,7 @@ export default function Workspace({ data }: {
                   </section>
                   <section className="care-form-card">
                     <div className="care-form-card-head"><span className="care-form-icon"><ShieldCheck size={25}/></span><div><h3>Account &amp; Branding</h3><p>Set secure access and optional practitioner branding.</p></div></div>
-                    <label>Initial Password <span aria-hidden="true">*</span><input name="password" type="password" autoComplete="new-password" minLength={8} maxLength={15} placeholder="Enter a secure password" required/></label>
+                    <label>Initial Password <span aria-hidden="true">*</span><input {...accountValidation.props('password')} name="password" type="password" autoComplete="new-password" minLength={8} maxLength={15} placeholder="Enter a secure password" required/>{accountValidation.error('password')}</label>
                     <small className="muted password-hint">Use at least 8 characters, including letters and numbers.</small>
                     {createWorkspace === "physiotherapist" || createWorkspace === "psychologist" ? <label>Practice / Report Logo <span className="muted">(Optional)</span><input name="practitioner_logo_file" type="file" accept="image/png,image/jpeg" onChange={e => { const file=e.currentTarget.files?.[0]; const hidden=e.currentTarget.form?.elements.namedItem("practitioner_logo") as HTMLInputElement | null; readImageFile("newUserLogo", MAX_IMAGE_MB, file, hidden, e.currentTarget); }}/><input type="hidden" name="practitioner_logo"/><small className="muted upload-hint">Up to {MAX_IMAGE_MB} MB. Used on this clinician&apos;s reports and invoices instead of the MindSpine logo.</small>{imageWarnings.newUserLogo && <small className="form-error">{imageWarnings.newUserLogo}</small>}</label> : <input type="hidden" name="practitioner_logo" value=""/>}
                   </section>
@@ -1741,8 +1826,10 @@ export default function Workspace({ data }: {
               </section>
               <div className="care-modal-actions"><button type="button" className="button secondary" onClick={() => setDialog(null)} disabled={pending}>Cancel</button><button className="button primary" disabled={pending}>{pending ? "Creating…" : "Create User"}</button></div>
             </form>))}
-          {dialog.kind === "editPatient" && (<form className="care-form patient-edit-form" onSubmit={e => {
+          {dialog.kind === "editPatient" && (<form ref={accountValidation.form} noValidate className="care-form patient-edit-form" onSubmit={e => {
                     e.preventDefault();
+                    const native = accountValidation.nativeErrors();
+                    if (Object.keys(native).length) { accountValidation.show(native); return; }
                     const f = new FormData(e.currentTarget);
                     const payload = {
                         id: dialog.patient.id,
@@ -1756,7 +1843,8 @@ export default function Workspace({ data }: {
                     };
                     setToast(null);
                     start(async () => {
-                        const result = await mutate("patientProfile", payload);
+                        const result = await mutate("patientProfile", payload).catch(()=>({ok:false,message:"Unable to save. Check your connection and try again.",fieldErrors:undefined}));
+                        accountValidation.show(result.fieldErrors ?? {});
                         setToast(result);
                         if (result.ok) {
                             router.refresh();
@@ -1769,19 +1857,21 @@ export default function Workspace({ data }: {
                 <div className="patient-edit-avatar-row"><span className="patient-edit-avatar-preview"><Avatar name={dialog.patient.name} avatar={dialog.patient.avatar} size="large"/><Avatar name={dialog.patient.name} size="large"/></span><label className="upload-trigger">Change Profile Picture <span className="muted">(Optional)</span><input name="avatar_file" type="file" accept="image/png,image/jpeg" onChange={e => { const file=e.currentTarget.files?.[0]; const hidden=e.currentTarget.form?.elements.namedItem("avatar") as HTMLInputElement | null; readImageFile("editPatientAvatar", MAX_IMAGE_MB, file, hidden, e.currentTarget); const row=e.currentTarget.form?.querySelector(".patient-edit-avatar-row") as HTMLElement | null; row?.classList.remove("photo-removed"); const removedNote=e.currentTarget.form?.querySelector(".avatar-removed-note") as HTMLElement | null; if (removedNote) removedNote.hidden = true; }}/><small className="muted upload-hint">Up to {MAX_IMAGE_MB} MB.</small>{imageWarnings.editPatientAvatar && <small className="form-error">{imageWarnings.editPatientAvatar}</small>}<small className="muted avatar-removed-note" hidden>Photo will be removed when you save.</small></label>{dialog.patient.avatar && <button type="button" className="button secondary remove-avatar-button" onClick={e => { const form = e.currentTarget.form ?? e.currentTarget.closest("form"); if (!form) return; const hidden = form.elements.namedItem("avatar") as HTMLInputElement | null; const fileInput = form.elements.namedItem("avatar_file") as HTMLInputElement | null; const row = form.querySelector(".patient-edit-avatar-row") as HTMLElement | null; const removedNote = form.querySelector(".avatar-removed-note") as HTMLElement | null; if (hidden) hidden.value = "__REMOVE__"; if (fileInput) fileInput.value = ""; row?.classList.add("photo-removed"); if (removedNote) removedNote.hidden = false; }}><Trash2 size={14}/>Remove Photo</button>}</div>
                 <input type="hidden" name="avatar"/>
                 <div className="care-field-grid two-columns">
-                  <label>Full Name <span aria-hidden="true">*</span><input name="name" defaultValue={dialog.patient.name} maxLength={200} required/></label>
+                  <label>Full Name <span aria-hidden="true">*</span><input {...accountValidation.props('name')} name="name" defaultValue={dialog.patient.name} maxLength={200} required/>{accountValidation.error('name')}</label>
                   <label>Email<input value={dialog.patient.email} disabled readOnly/></label>
-                  <label>Phone <span className="muted">(Optional)</span><input name="phone" type="tel" inputMode="numeric" pattern="[0-9]*" defaultValue={dialog.patient.phone} onInput={e => { e.currentTarget.value = e.currentTarget.value.replace(/\D/g, "").slice(0, 10); }}/></label>
-                  <label>Date of Birth <span className="muted">(Optional)</span><input name="date_of_birth" type="date" max={todayIST} defaultValue={dialog.patient.date_of_birth}/></label>
-                  <label>Gender <span className="muted">(Optional)</span><select name="gender" defaultValue={dialog.patient.gender}><option value="">Select gender</option><option>Female</option><option>Male</option><option>Non-binary</option><option>Prefer not to say</option></select></label>
-                  <label>References <span className="muted">(Optional)</span><input name="referral_source" maxLength={100} defaultValue={dialog.patient.referral_source}/></label>
+                  <label>Phone <span className="muted">(Optional)</span><input {...accountValidation.props('phone')} name="phone" type="tel" maxLength={30} defaultValue={dialog.patient.phone}/>{accountValidation.error('phone')}</label>
+                  <label>Date of Birth <span className="muted">(Optional)</span><DatePicker {...accountValidation.props('date_of_birth')} name="date_of_birth"  max={todayIST} defaultValue={dialog.patient.date_of_birth}/>{accountValidation.error('date_of_birth')}</label>
+                  <label>Gender <span className="muted">(Optional)</span><select {...accountValidation.props('gender')} name="gender" defaultValue={dialog.patient.gender}><option value="">Select gender</option><option>Female</option><option>Male</option><option>Non-binary</option><option>Prefer not to say</option></select>{accountValidation.error('gender')}</label>
+                  <label>References <span className="muted">(Optional)</span><input {...accountValidation.props('referral_source')} name="referral_source" maxLength={100} defaultValue={dialog.patient.referral_source}/>{accountValidation.error('referral_source')}</label>
                 </div>
-                <label>Medical History <span className="muted">(Optional)</span><textarea name="history" rows={4} maxLength={5000} defaultValue={dialog.patient.history} placeholder="Add relevant medical history, injuries, conditions or other clinical information."/></label>
+                <label>Medical History <span className="muted">(Optional)</span><textarea {...accountValidation.props('history')} name="history" rows={4} maxLength={5000} defaultValue={dialog.patient.history} placeholder="Add relevant medical history, injuries, conditions or other clinical information."/>{accountValidation.error('history')}</label>
               </section>
               <div className="care-modal-actions"><button type="button" className="button secondary" onClick={() => setDialog({ kind: "patient", patient: dialog.patient })} disabled={pending}>Cancel</button><button className="button primary" disabled={pending}>{pending ? "Saving…" : "Save Patient"}</button></div>
             </form>)}
-          {dialog.kind === "editStaffUser" && (() => { const person = dialog.user; const isClinician = person.role === "practitioner"; return <form className="care-form patient-edit-form" onSubmit={e => {
+          {dialog.kind === "editStaffUser" && (() => { const person = dialog.user; const isClinician = person.role === "practitioner"; return <form ref={accountValidation.form} noValidate className="care-form patient-edit-form" onSubmit={e => {
                     e.preventDefault();
+                    const native = accountValidation.nativeErrors();
+                    if (Object.keys(native).length) { accountValidation.show(native); return; }
                     const f = new FormData(e.currentTarget);
                     const payload = {
                         id: person.id,
@@ -1792,7 +1882,8 @@ export default function Workspace({ data }: {
                     };
                     setToast(null);
                     start(async () => {
-                        const result = await mutate("staffProfile", payload);
+                        const result = await mutate("staffProfile", payload).catch(()=>({ok:false,message:"Unable to save. Check your connection and try again.",fieldErrors:undefined}));
+                        accountValidation.show(result.fieldErrors ?? {});
                         setToast(result);
                         if (result.ok) {
                             router.refresh();
@@ -1803,12 +1894,12 @@ export default function Workspace({ data }: {
               <section className="care-form-card">
                 <div className="care-form-card-head"><span className="care-form-icon"><Users size={24}/></span><div><h3>Profile Details</h3><p>Update this account's name and contact details.</p></div></div>
                 <div className="care-field-grid two-columns">
-                  <label>Full Name <span aria-hidden="true">*</span><input name="name" defaultValue={person.name} maxLength={200} required/></label>
+                  <label>Full Name <span aria-hidden="true">*</span><input {...accountValidation.props('name')} name="name" defaultValue={person.name} maxLength={200} required/>{accountValidation.error('name')}</label>
                   <label>Email<input value={person.email} disabled readOnly/></label>
-                  <label>Phone <span className="muted">(Optional)</span><input name="phone" type="tel" inputMode="numeric" pattern="[0-9]*" defaultValue={person.phone} onInput={e => { e.currentTarget.value = e.currentTarget.value.replace(/\D/g, "").slice(0, 10); }}/></label>
+                  <label>Phone <span className="muted">(Optional)</span><input {...accountValidation.props('phone')} name="phone" type="tel" maxLength={30} defaultValue={person.phone}/>{accountValidation.error('phone')}</label>
                   <label>Workspace<input value={person.role === "admin" ? "Administrator" : clinicianLabel(person.specialty)} disabled readOnly/></label>
                 </div>
-                {isClinician && <label>Specialty<select name="specialty" defaultValue={person.specialty}><option value="physiotherapist">Physiotherapist</option><option value="psychologist">Psychologist</option></select></label>}
+                {isClinician && <label>Specialty<select {...accountValidation.props('specialty')} name="specialty" defaultValue={person.specialty}><option value="physiotherapist">Physiotherapist</option><option value="psychologist">Psychologist</option></select>{accountValidation.error('specialty')}</label>}
               </section>
               {isClinician && <section className="care-form-card">
                 <div className="care-form-card-head"><span className="care-form-icon"><FileText size={24}/></span><div><h3>Practice / Report Logo</h3><p>Used on invoices and reports instead of the MindSpine logo.</p></div></div>
@@ -1819,19 +1910,30 @@ export default function Workspace({ data }: {
               <div className="care-modal-actions"><button type="button" className="button secondary" onClick={() => setDialog({ kind: "staffUser", user: person })} disabled={pending}>Cancel</button><button className="button primary" disabled={pending}>{pending ? "Saving…" : "Save Changes"}</button></div>
             </form>; })()}
           {dialog.kind === "schedule" && (<>
-              <form className="care-form availability-form" onSubmit={e => {
+              <form ref={accountValidation.form} className={`care-form availability-form ${availabilityStyles.editor}`} onSubmit={e => {
                     e.preventDefault();
-                    const f = new FormData(e.currentTarget);
-                    const hour = String(f.get("hour") || "");
-                    if (!hour) { setToast({ ok: false, message: "No times left on this date. Choose a later date." }); return; }
-                    action("blockTime", {
-                        practitionerId: f.get("practitionerId"),
-                        startsAt: new Date(String(f.get("date")) + "T" + hour + ":00+05:30").toISOString(),
-                    }, false);
+                    if (!scheduleSlots.length || pending) return;
+                    const dates = scheduleDates();
+                    if (dates.length * scheduleSlots.length > 40000) { accountValidation.show({slots:'This schedule exceeds 40,000 slots. Choose a shorter date range or fewer slots.'}); return; }
+                    if (!dates.length) { accountValidation.show({[scheduleDate && scheduleMode === "range" && scheduleEndDate < scheduleDate ? "scheduleEndDate" : "scheduleDate"]:"Choose a valid date or range with at least one selected day."}); return; }
+                    const practitionerId = String(new FormData(e.currentTarget).get("practitionerId") || "");
+                    setToast(null);
+                    start(async () => {
+                        const slots = dates.flatMap(day=>scheduleSlots.map(slot=>({
+                            startsAt:new Date(Date.parse(day+"T00:00:00+05:30")+slot.minutes*60000).toISOString(),
+                            durationMinutes:slot.duration,
+                        })));
+                        const result = await mutate("blockTimes",{practitionerId,slots}).catch(()=>({ok:false,message:"Could not confirm the save. Check Upcoming Unavailability before retrying.",fieldErrors:undefined}));
+                        accountValidation.show(result.fieldErrors ?? {});
+                        if (!result.ok) { if (!result.fieldErrors?.slots) setToast(result); return; }
+                        setScheduleSlots([]);
+                        setToast({ ok: true, message: "Unavailability saved successfully." });
+                        router.refresh();
+                    });
                 }}>
                 <label>
                   Clinician
-                  <select aria-label="Clinician" name="practitionerId" required>
+                  <select {...accountValidation.props("practitionerId")} aria-label="Clinician" name="practitionerId" required>
                     {data.practitioners
                     .filter((p) => isAdmin || p.id === u.id)
                     .map((p) => (<option key={p.id} value={p.id}>
@@ -1839,30 +1941,27 @@ export default function Workspace({ data }: {
                         </option>))}
                   </select>
                 </label>
-                <div className="form-columns">
-                  <label>
-                    Date
-                    <input name="date" type="date" min={todayIST} value={scheduleDate} onChange={e => setScheduleDate(e.target.value)} required/>
-                  </label>
-                  <label>
-                    Time in IST
-                    <select aria-label="Time in IST" name="hour">
-                      {availableHours.length ? availableHours.map((h) => (<option key={h} value={String(h).padStart(2, "0") + ":00"}>
-                          {h > 12 ? h - 12 : h}:00 {h >= 12 ? "PM" : "AM"}
-                        </option>)) : <option value="" disabled>No times left today</option>}
-                    </select>
-                  </label>
+                <div className="tabs refined-tabs" role="tablist" style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 4, padding: 4, borderRadius: 10, background: "#f1f5ef" }}>{([["single", "Single Day"], ["weekly", "Weekly"], ["range", "Date Range"]] as const).map(([key, label]) => <button type="button" className={scheduleMode === key ? "active" : ""} key={key} onClick={() => setScheduleMode(key)} style={{ minHeight: 36, padding: "7px 10px", borderRadius: 7, border: 0, background: scheduleMode === key ? "#008c72" : "transparent", color: scheduleMode === key ? "#fff" : "#597064", fontSize: 13, fontWeight: 750, boxShadow: scheduleMode === key ? "0 4px 10px rgba(0,120,78,.16)" : "none" }}>{label}</button>)}</div>
+                <div className="form-columns" style={{ gap: 10 }}>
+                  <label>Date<DatePicker {...accountValidation.props("scheduleDate")} value={scheduleDate} min={todayIST} required onChange={e=>setScheduleDate(e.target.value)}/>{accountValidation.error("scheduleDate")}</label>
+                  {scheduleMode !== "single" && <label>End date<DatePicker {...accountValidation.props("scheduleEndDate")} value={scheduleEndDate} min={scheduleDate} required readOnly={scheduleMode === "weekly"} onChange={e=>setScheduleEndDate(e.target.value)}/>{accountValidation.error("scheduleEndDate")}</label>}
                 </div>
+                {scheduleMode === "weekly" && <fieldset style={{ border: 0, padding: 0, margin: 0 }}><legend style={{ marginBottom: 8, color: "#102536", fontSize: 13, fontWeight: 750 }}>Unavailable days</legend><div style={{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", gap: 5 }}>{[[0,"Sun"],[1,"Mon"],[2,"Tue"],[3,"Wed"],[4,"Thu"],[5,"Fri"],[6,"Sat"]].map(([day,label]) => { const selected = scheduleWeekdays.includes(day as number); return <label key={day} style={{ display: "grid", placeItems: "center", minHeight: 32, padding: "5px 2px", borderRadius: 7, background: selected ? "#008c72" : "#f1f5ef", color: selected ? "#fff" : "#65776d", fontSize: 12, fontWeight: 750, cursor: "pointer" }}><input type="checkbox" checked={selected} onChange={() => setScheduleWeekdays(v => selected ? v.filter(x => x !== day) : [...v, day as number])} style={{ position: "absolute", opacity: 0, pointerEvents: "none" }}/>{label}</label>; })}</div></fieldset>}
+                <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 10, alignItems: "start" }}><label style={{ minWidth: 0 }}>Duration<select value={scheduleDuration} onChange={e => setScheduleDuration(e.target.value)}><option value="30">30 minutes</option><option value="60">60 minutes</option><option value="custom">Custom</option></select></label><label style={{ minWidth: 0 }}>Start time<div style={{ display: "flex", width: "100%", minWidth: 0, gap: 6, marginTop: 9 }}><select {...accountValidation.props("startTime")} aria-label="Start hour" value={Math.floor(scheduleStart / 60) % 12 || 12} onChange={e => { const h = Number(e.target.value) % 12 + (scheduleStart >= 720 ? 12 : 0); setScheduleStart(h * 60 + scheduleStart % 60); }} style={{ flex: "1 1 0", minWidth: 0 }}>{Array.from({ length: 12 }, (_, i) => i + 1).map(h => <option key={h} value={h}>{String(h).padStart(2, "0")}</option>)}</select><select aria-label="Start minute" value={scheduleStart % 60} onChange={e => setScheduleStart(Math.floor(scheduleStart / 60) * 60 + Number(e.target.value))} style={{ flex: "1 1 0", minWidth: 0 }}>{[0, 15, 30, 45].map(m => <option key={m} value={m}>{String(m).padStart(2, "0")}</option>)}</select><select aria-label="Start period" value={scheduleStart >= 720 ? "PM" : "AM"} onChange={e => { const h = Math.floor(scheduleStart / 60) % 12; setScheduleStart((h + (e.target.value === "PM" ? 12 : 0)) * 60 + scheduleStart % 60); }} style={{ flex: "1.15 1 0", minWidth: 0 }}><option>AM</option><option>PM</option></select></div></label></div>{scheduleDuration === "custom" && <label style={{ minWidth: 0 }}>Custom duration (15–240 min)<input type="number" {...accountValidation.props("durationMinutes")} min="15" max="240" step="15" value={scheduleCustomDuration} onChange={e => setScheduleCustomDuration(Number(e.target.value))}/></label>}
+                {accountValidation.error("startTime")}{accountValidation.error("durationMinutes")}
                 <div className="availability-add-panel">
                   <span className="care-form-icon"><Clock3 size={25}/></span>
                   <div>
-                    <h3>Mark Time Unavailable</h3>
-                    <p>Block a 60-minute period from patient bookings.</p>
+                    <h3>Add Unavailable Period</h3>
+                    <p>Select a period to block in 15-minute increments.</p>
                   </div>
-                  <button className="button primary" disabled={pending || !availableHours.length}>
-                    Block 60 Minutes
+                  <button type="button" className="button primary" disabled={pending} style={{ minHeight: 42, padding: "0 16px", fontSize: 14, borderRadius: 8 }} onClick={() => { const duration = scheduleDuration === "custom" ? scheduleCustomDuration : Number(scheduleDuration); if (duration < 15 || duration > 240 || duration % 15) { accountValidation.show({durationMinutes:"Duration must be 15–240 minutes in 15-minute increments."}); return; } if (scheduleSlots.some(s => s.minutes === scheduleStart || (s.minutes < scheduleStart + duration && s.minutes + s.duration > scheduleStart))) { accountValidation.show({startTime:"That slot overlaps a selected slot."}); return; } accountValidation.show({}); setScheduleSlots(v => [...v, { minutes: scheduleStart, duration }].sort((a, b) => a.minutes - b.minutes)); setScheduleStart(v => Math.min(23 * 60 + 45, v + duration)); }}>
+                    Add Slot
                   </button>
                 </div>
+                {scheduleSlots.length > 0 && <div className="slot-list" aria-label="Selected appointments" style={{ width: "100%", marginTop: 10, marginBottom: 8, padding: "4px 10px", borderRadius: 10 }}>{scheduleSlots.map((slot, index) => <div className="slot-row" key={`${slot.minutes}-${index}`} style={{ width: "100%", minHeight: 38, padding: "6px 0", display: "grid", gridTemplateColumns: "minmax(0,1fr) auto auto", alignItems: "center", gap: 9 }}><span><strong>{timeLabel(slot.minutes)} – {timeLabel(slot.minutes + slot.duration)}</strong></span><span style={{ padding: "3px 7px", borderRadius: 999, background: "#e7f4e7", color: "#08704f", fontSize: 11, fontWeight: 800, whiteSpace: "nowrap" }}>{slot.duration} min</span><button type="button" className="icon-button danger-outline" style={{ width: 28, height: 28 }} aria-label={`Remove ${timeLabel(slot.minutes)} appointment`} onClick={() => setScheduleSlots(v => v.filter((_, i) => i !== index))}><X size={14}/></button></div>)}</div>}
+                <p tabIndex={-1} {...accountValidation.props("slots")} className="form-note">Preview: {scheduleDates().length} date(s) × {scheduleSlots.length} slot(s) = {scheduleDates().length * scheduleSlots.length} blocked periods.</p>
+                {accountValidation.error("slots")}
               </form>
               {(() => { const openSlots = data.unavailableSlots.filter((s) => new Date(s.starts_at).getTime() > Date.now()); return (<>
                 <div className="availability-list-head"><h3 className="spaced">Upcoming Unavailability</h3><p>Remove a blocked period to make it available for booking again.</p></div>
@@ -1870,11 +1969,11 @@ export default function Workspace({ data }: {
                   {openSlots.length ? openSlots.slice(0, slotsShown).map((s) => (<div className="slot-row" key={s.id}>
                       <span>
                         <strong>
-                          {date(s.starts_at)} · {time(s.starts_at)}
+                          {date(s.starts_at)} · {time(s.starts_at)} – {time(new Date(Date.parse(s.starts_at) + s.duration_minutes * 60_000).toISOString())}
                         </strong>
-                        <small>{s.practitioner}</small>
+                        <small>{s.practitioner} · {s.duration_minutes} min</small>
                       </span>
-                      {s.booked ? <Badge tone="confirmed">Booked</Badge> : <button className="icon-button danger-outline" disabled={pending} onClick={() => setDeleteSlotTarget({ id: s.id, label: `${date(s.starts_at)} · ${time(s.starts_at)}` })}>
+                      {s.booked ? <Badge tone="confirmed">Booked</Badge> : <button className="icon-button danger-outline" disabled={pending} onClick={() => openConfirmation(setDeleteSlotTarget, { id: s.id, label: `${date(s.starts_at)} · ${time(s.starts_at)}` })}>
                         <span className="sr-only">Remove</span><Trash2 size={16}/>
                       </button>}
                     </div>)) : <p className="empty-detail-copy">No blocked times. Regular clinic hours are available for booking.</p>}
@@ -1882,12 +1981,10 @@ export default function Workspace({ data }: {
                 {openSlots.length > slotsShown && <button type="button" className="button secondary full" onClick={() => setSlotsShown(slotsShown + 10)}>Show 10 more ({openSlots.length - slotsShown} remaining)</button>}
               </>); })()}
               <div className="care-modal-actions">
-                <button type="button" className="button secondary" onClick={() => setDialog(null)} disabled={pending}>Cancel</button>
-                <button type="button" className="button primary" onClick={() => setDialog(null)} disabled={pending}>Done</button>
+                <button type="button" className="button secondary" onClick={() => { setScheduleSlots([]); setDialog(null); }} disabled={pending}>Cancel</button>
+                <button type="button" className="button primary" onClick={() => { const form = document.querySelector<HTMLFormElement>(".availability-form"); form?.requestSubmit(); }} disabled={pending || !scheduleSlots.length}>{pending ? "Saving…" : "Save Unavailability"}</button>
               </div>
-              {deleteSlotTarget && (<div className="in-modal-confirm-backdrop" role="presentation" onKeyDown={(event) => {
-                  if (event.key === "Escape") setDeleteSlotTarget(null);
-                }}>
+              {deleteSlotTarget && (<dialog className={availabilityStyles.confirmation} ref={element => { if (element && !element.open) element.showModal(); }} aria-labelledby="delete-slot-title" aria-describedby="delete-slot-description" onKeyDown={event => event.stopPropagation()} onCancel={event => { event.preventDefault(); event.stopPropagation(); setDeleteSlotTarget(null); }}>
                   <div className="logout-confirmation" role="dialog" aria-modal="true" aria-labelledby="delete-slot-title" aria-describedby="delete-slot-description">
                     <button type="button" className="logout-close" aria-label="Cancel" onClick={() => setDeleteSlotTarget(null)} disabled={pending}>
                       <X size={17}/>
@@ -1899,12 +1996,13 @@ export default function Workspace({ data }: {
                     <p id="delete-slot-description">{deleteSlotTarget.label} will become available for patients to book.</p>
                     <div className="logout-confirmation-actions">
                       <button type="button" className="logout-cancel" autoFocus onClick={() => setDeleteSlotTarget(null)} disabled={pending}>Cancel</button>
-                      <button type="button" className="logout-confirm" disabled={pending} onClick={() => { const target = deleteSlotTarget; action("unblockTime", { id: target.id }, false); setDeleteSlotTarget(null); }}>{pending ? "Removing…" : "Unblock Time"}</button>
+                      <button type="button" className="logout-confirm" disabled={pending} onClick={() => { confirmAction("unblockTime", deleteSlotTarget.id, ()=>setDeleteSlotTarget(null)); }}>{pending ? "Removing…" : "Unblock Time"}</button>
+              {confirmationError && <p role="alert" className="form-error">{confirmationError}</p>}
                     </div>
                   </div>
-                </div>)}
+                </dialog>)}
             </>)}
-          {dialog.kind === "staffUser" && (() => { const person = dialog.user; const role = person.role === "admin" ? "Administrator" : clinicianLabel(person.specialty); const canBrand = person.role === "practitioner"; return <div className="staff-account-detail"><div className="staff-detail-hero"><div className="person detail-person"><Avatar name={person.name} avatar={person.avatar} size="large"/><div><h3>{person.name}</h3><p>{person.email}</p><div className="staff-badges"><Badge>{role}</Badge><Badge tone={person.active ? "completed" : "cancelled"}>{person.active ? "Active" : "Inactive"}</Badge></div></div></div><div className="staff-detail-actions"><button type="button" className="button secondary" onClick={() => setDialog({ kind: "editStaffUser", user: person })}><Pencil size={16}/>Edit User</button><button type="button" className="button secondary" onClick={() => setDialog({ kind: "reset", user: person })}><ShieldCheck size={16}/>Reset Password</button>{person.id !== u.id && <button type="button" className="button danger" disabled={pending} onClick={() => action("toggleUser", { id: person.id }, false)}>{person.active ? "Deactivate" : "Reactivate"}</button>}</div></div><div className="staff-detail-grid"><section className="staff-detail-section"><h4><Users size={18}/>Profile Details</h4><div className="staff-detail-row"><span>Full Name</span><strong>{person.name}</strong></div><div className="staff-detail-row"><span>Account Created</span><strong>{person.created_at ? date(person.created_at, { day: "2-digit", month: "short", year: "numeric" }) : "—"}</strong></div></section><section className="staff-detail-section"><h4><Mail size={18}/>Contact Information</h4><div className="staff-detail-row"><span>Email Address</span><strong className="staff-detail-value">{person.email || "Not provided"}</strong></div><div className="staff-detail-row"><span>Phone Number</span><strong>{person.phone || "Not provided"}</strong></div></section><section className="staff-detail-section"><h4><Building2 size={18}/>Workspace / Role</h4><div className="staff-role-panel"><span>Workspace</span><strong>{role}</strong></div></section><section className="staff-detail-section"><h4><ShieldCheck size={18}/>Account Access <Badge tone={person.active ? "completed" : "cancelled"}>{person.active ? "Active" : "Inactive"}</Badge></h4><p>This user has access to the selected workspace based on their role and permissions.</p></section>{canBrand && <section className="staff-detail-section staff-logo-section"><h4><FileText size={18}/>Practice / Report Logo</h4>{person.practitioner_logo ? <img src={person.practitioner_logo} alt="Practice logo"/> : <div className="staff-logo-empty">MindSpine default branding<br/><small>No custom logo uploaded.</small></div>}<p>Used on invoices and report generation for this practitioner.</p></section>}<section className="staff-detail-section"><h4><CalendarDays size={18}/>Activity / Access Summary</h4><div className="staff-detail-row"><span>Account Status</span><strong>{person.active ? "Active" : "Inactive"}</strong></div><div className="staff-detail-row"><span>Last Active</span><strong>{person.id === u.id ? "Today" : "—"}</strong></div></section></div></div>; })()}          {dialog.kind === "patient" && (() => { const patientVisits = patientAppointments(dialog.patient.id); const completedCount = patientCompletedVisits(dialog.patient.id); const next = patientNextAppointment(dialog.patient.id); const lastVisit = patientLastVisit(dialog.patient.id); const files = data.files.filter((f) => f.patient_id === dialog.patient.id); const patientNotes = data.notes.filter((n) => n.patient_id === dialog.patient.id).sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at)); return <div className="patient-detail-view"><div className="detail-hero patient-detail-hero"><div className="person detail-person"><Avatar name={dialog.patient.name} avatar={dialog.patient.avatar} size="large"/><div><h3>{dialog.patient.name}</h3><p>{patientCode(dialog.patient)}</p></div></div><div className="detail-contact-list"><span><Mail size={17}/>{dialog.patient.email}</span><span><Clock3 size={17}/>{dialog.patient.phone || "No phone number recorded"}</span><span><CalendarDays size={17}/>{dialog.patient.date_of_birth ? date(dialog.patient.date_of_birth, { day: "2-digit", month: "short", year: "numeric" }) : "Date of birth not recorded"}</span><span><Users size={17}/>{dialog.patient.gender || "Gender not recorded"}</span>{dialog.patient.referral_source && <span><ExternalLink size={17}/>Referred via {dialog.patient.referral_source}</span>}</div><div className="patient-stat-strip"><span><strong>{completedCount}</strong><small>Completed visits</small></span><span><strong>{next ? date(next.starts_at, { day: "2-digit", month: "short", year: "numeric" }) : "--"}</strong><small>Next appointment</small></span><span><strong>{lastVisit ? date(lastVisit.starts_at, { day: "2-digit", month: "short", year: "numeric" }) : "--"}</strong><small>Last visit</small></span><span><strong>{files.length}</strong><small>Documents</small></span></div></div><div className="detail-grid patient-detail-grid"><section className="detail-card"><div className="detail-card-head"><CalendarDays size={19}/><h3>Medical History</h3></div><p className="empty-detail-copy">{dialog.patient.history || "No medical history recorded yet. Add relevant medical history, past injuries, conditions or other clinical information."}</p></section><section className="detail-card"><div className="detail-card-head"><FileText size={19}/><h3>Current Concerns / Notes</h3></div>{patientNotes.length ? <><p className="empty-detail-copy">{patientNotes[0].notes}</p><small className="muted">{date(patientNotes[0].created_at, { day: "numeric", month: "short", year: "numeric" })} · {patientNotes[0].practitioner}{patientNotes.length > 1 ? ` · ${patientNotes.length} notes on file` : ""}</small></> : <p className="empty-detail-copy">No current concerns recorded yet. Document the patient's current concerns, goals and any other important notes.</p>}</section><section className="detail-card"><div className="detail-card-head"><FileText size={19}/><h3>Clinical Documents</h3></div>{files.length ? files.map((f) => <a className="file-row" key={f.id} href={'/api/files?id=' + f.id + '&download=1'}><Paperclip size={15}/>{f.name}<Download size={15}/></a>) : <p className="empty-detail-copy">No documents uploaded yet. Upload reports, prescriptions, assessment notes or other relevant files.</p>}{isDoctor && <button type="button" className="button secondary" onClick={() => { setUploadDefaultPatientId(dialog.patient.id); setDialog(null); setShowUploadPanel(true); }}><Upload size={15}/>Upload document</button>}</section><section className="detail-card"><div className="detail-card-head"><Clock3 size={19}/><h3>Visit History</h3></div>{patientVisits.length ? patientVisits.map((a) => <div className="visit-row" key={a.id}><span><strong>{date(a.starts_at, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</strong><small>{time(a.starts_at)} - {time(appointmentEnd(a))}</small></span><span><strong>{a.service}</strong><small>{a.practitioner}</small></span><Badge tone={isOverdue(a) ? "overdue" : a.status}>{appointmentStatusLabel(a)}</Badge></div>) : <p className="empty-detail-copy">No visit history recorded yet.</p>}</section></div><div className="detail-actions-bar"><button type="button" className="button secondary" onClick={() => setDialog({ kind: "editPatient", patient: dialog.patient })}><FileText size={16}/>Edit Patient</button><button className="button primary" onClick={() => openBook(undefined, dialog.patient)}><CalendarDays size={16}/>Book Appointment</button><button type="button" className="button danger" onClick={() => { const target = dialog.patient; setDialog(null); setDeletePatientTarget({ id: target.id, name: target.name }); }}><Trash2 size={16}/>Delete Patient</button></div></div>; })()}
+          {dialog.kind === "staffUser" && (() => { const person = dialog.user; const role = person.role === "admin" ? "Administrator" : clinicianLabel(person.specialty); const canBrand = person.role === "practitioner"; return <div className="staff-account-detail"><div className="staff-detail-hero"><div className="person detail-person"><Avatar name={person.name} avatar={person.avatar} size="large"/><div><h3>{person.name}</h3><p>{person.email}</p><div className="staff-badges"><Badge>{role}</Badge><Badge tone={person.active ? "completed" : "cancelled"}>{person.active ? "Active" : "Inactive"}</Badge></div></div></div><div className="staff-detail-actions"><button type="button" className="button secondary" onClick={() => setDialog({ kind: "editStaffUser", user: person })}><Pencil size={16}/>Edit User</button><button type="button" className="button secondary" onClick={() => setDialog({ kind: "reset", user: person })}><ShieldCheck size={16}/>Reset Password</button>{person.id !== u.id && <button type="button" className="button danger" disabled={pending} onClick={() => action("toggleUser", { id: person.id }, false)}>{person.active ? "Deactivate" : "Reactivate"}</button>}</div></div><div className="staff-detail-grid"><section className="staff-detail-section"><h4><Users size={18}/>Profile Details</h4><div className="staff-detail-row"><span>Full Name</span><strong>{person.name}</strong></div><div className="staff-detail-row"><span>Account Created</span><strong>{person.created_at ? date(person.created_at, { day: "2-digit", month: "short", year: "numeric" }) : "—"}</strong></div></section><section className="staff-detail-section"><h4><Mail size={18}/>Contact Information</h4><div className="staff-detail-row"><span>Email Address</span><strong className="staff-detail-value">{person.email || "Not provided"}</strong></div><div className="staff-detail-row"><span>Phone Number</span><strong>{person.phone || "Not provided"}</strong></div></section><section className="staff-detail-section"><h4><Building2 size={18}/>Workspace / Role</h4><div className="staff-role-panel"><span>Workspace</span><strong>{role}</strong></div></section><section className="staff-detail-section"><h4><ShieldCheck size={18}/>Account Access <Badge tone={person.active ? "completed" : "cancelled"}>{person.active ? "Active" : "Inactive"}</Badge></h4><p>This user has access to the selected workspace based on their role and permissions.</p></section>{canBrand && <section className="staff-detail-section staff-logo-section"><h4><FileText size={18}/>Practice / Report Logo</h4>{person.practitioner_logo ? <img src={person.practitioner_logo} alt="Practice logo"/> : <div className="staff-logo-empty">MindSpine default branding<br/><small>No custom logo uploaded.</small></div>}<p>Used on invoices and report generation for this practitioner.</p></section>}<section className="staff-detail-section"><h4><CalendarDays size={18}/>Activity / Access Summary</h4><div className="staff-detail-row"><span>Account Status</span><strong>{person.active ? "Active" : "Inactive"}</strong></div><div className="staff-detail-row"><span>Last Active</span><strong>{person.id === u.id ? "Today" : "—"}</strong></div></section></div></div>; })()}          {dialog.kind === "patient" && (() => { const patientVisits = patientAppointments(dialog.patient.id); const completedCount = patientCompletedVisits(dialog.patient.id); const next = patientNextAppointment(dialog.patient.id); const lastVisit = patientLastVisit(dialog.patient.id); const files = data.files.filter((f) => f.patient_id === dialog.patient.id); const patientNotes = data.notes.filter((n) => n.patient_id === dialog.patient.id).sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at)); return <div className="patient-detail-view"><div className="detail-hero patient-detail-hero"><div className="person detail-person"><Avatar name={dialog.patient.name} avatar={dialog.patient.avatar} size="large"/><div><h3>{dialog.patient.name}</h3><p>{patientCode(dialog.patient)}</p></div></div><div className="detail-contact-list"><span><Mail size={17}/>{dialog.patient.email}</span><span><Clock3 size={17}/>{dialog.patient.phone || "No phone number recorded"}</span><span><CalendarDays size={17}/>{dialog.patient.date_of_birth ? date(dialog.patient.date_of_birth, { day: "2-digit", month: "short", year: "numeric" }) : "Date of birth not recorded"}</span><span><Users size={17}/>{dialog.patient.gender || "Gender not recorded"}</span>{dialog.patient.referral_source && <span><ExternalLink size={17}/>Referred via {dialog.patient.referral_source}</span>}</div><div className="patient-stat-strip"><span><strong>{completedCount}</strong><small>Completed visits</small></span><span><strong>{next ? date(next.starts_at, { day: "2-digit", month: "short", year: "numeric" }) : "--"}</strong><small>Next appointment</small></span><span><strong>{lastVisit ? date(lastVisit.starts_at, { day: "2-digit", month: "short", year: "numeric" }) : "--"}</strong><small>Last visit</small></span><span><strong>{files.length}</strong><small>Documents</small></span></div></div><div className="detail-grid patient-detail-grid"><section className="detail-card"><div className="detail-card-head"><CalendarDays size={19}/><h3>Medical History</h3></div><p className="empty-detail-copy">{dialog.patient.history || "No medical history recorded yet. Add relevant medical history, past injuries, conditions or other clinical information."}</p></section><section className="detail-card"><div className="detail-card-head"><FileText size={19}/><h3>Current Concerns / Notes</h3></div>{patientNotes.length ? <><p className="empty-detail-copy">{patientNotes[0].notes}</p><small className="muted">{date(patientNotes[0].created_at, { day: "numeric", month: "short", year: "numeric" })} · {patientNotes[0].practitioner}{patientNotes.length > 1 ? ` · ${patientNotes.length} notes on file` : ""}</small></> : <p className="empty-detail-copy">No current concerns recorded yet. Document the patient's current concerns, goals and any other important notes.</p>}</section><section className="detail-card"><div className="detail-card-head"><FileText size={19}/><h3>Clinical Documents</h3></div>{files.length ? files.map((f) => <a className="file-row" key={f.id} href={'/api/files?id=' + f.id + '&download=1'}><Paperclip size={15}/>{f.name}<Download size={15}/></a>) : <p className="empty-detail-copy">No documents uploaded yet. Upload reports, prescriptions, assessment notes or other relevant files.</p>}{isDoctor && <button type="button" className="button secondary" onClick={() => { setUploadDefaultPatientId(dialog.patient.id); setDialog(null); setShowUploadPanel(true); }}><Upload size={15}/>Upload document</button>}</section><section className="detail-card"><div className="detail-card-head"><Clock3 size={19}/><h3>Visit History</h3></div>{patientVisits.length ? patientVisits.map((a) => <div className="visit-row" key={a.id}><span><strong>{date(a.starts_at, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</strong><small>{time(a.starts_at)} - {time(appointmentEnd(a))}</small></span><span><strong>{a.service}</strong><small>{a.practitioner}</small></span><Badge tone={isOverdue(a) ? "overdue" : a.status}>{appointmentStatusLabel(a)}</Badge></div>) : <p className="empty-detail-copy">No visit history recorded yet.</p>}</section></div><div className="detail-actions-bar">{dialog.patient.portal_access === 0 && <button type="button" className="button secondary" onClick={()=>setDialog({kind:"reset",user:dialog.patient})}><ShieldCheck size={16}/>Enable Portal Access</button>}<button type="button" className="button secondary" onClick={() => setDialog({ kind: "editPatient", patient: dialog.patient })}><FileText size={16}/>Edit Patient</button><button className="button primary" onClick={() => openBook(undefined, dialog.patient)}><CalendarDays size={16}/>Book Appointment</button><button type="button" className="button danger" onClick={() => { const target = dialog.patient; setDialog(null); openConfirmation(setDeletePatientTarget, { id: target.id, name: target.name }); }}><Trash2 size={16}/>Delete Patient</button></div></div>; })()}
         </Modal>)}
       {showUploadPanel && isDoctor && (<Modal className="care-modal upload-document-modal" title="Upload Document" subtitle="Upload clinical documents, reports, scans or forms for the patient." onClose={() => { setShowUploadPanel(false); setUploadDefaultPatientId(undefined); }}>
           <UploadDocumentForm patients={data.patients} appointments={data.appointments} patientCode={patientCode} defaultPatientId={uploadDefaultPatientId} onCancel={() => { setShowUploadPanel(false); setUploadDefaultPatientId(undefined); }} onDone={() => { setShowUploadPanel(false); setUploadDefaultPatientId(undefined); setToast({ ok: true, message: "Document uploaded successfully." }); router.refresh(); }}/>
@@ -1949,7 +2047,8 @@ export default function Workspace({ data }: {
             <p id="delete-patient-description">This removes the patient from your Patients list and Team &amp; Access. Their appointments and clinical records are kept for your audit history.</p>
             <div className="logout-confirmation-actions">
               <button type="button" className="logout-cancel" autoFocus onClick={() => setDeletePatientTarget(null)} disabled={pending}>Cancel</button>
-              <button type="button" className="logout-confirm" disabled={pending} onClick={() => { const target = deletePatientTarget; action("deletePatient", { id: target.id }, false); setDeletePatientTarget(null); }}>{pending ? "Deleting…" : "Delete Patient"}</button>
+              <button type="button" className="logout-confirm" disabled={pending} onClick={() => { confirmAction("deletePatient", deletePatientTarget.id, ()=>setDeletePatientTarget(null)); }}>{pending ? "Deleting…" : "Delete Patient"}</button>
+              {confirmationError && <p role="alert" className="form-error">{confirmationError}</p>}
             </div>
           </div>
         </div>)}
@@ -1967,7 +2066,8 @@ export default function Workspace({ data }: {
             <p id="delete-staff-description">This removes this account from Team &amp; Access and cancels any upcoming appointments tied to them. Past appointments and records are kept for your audit history.</p>
             <div className="logout-confirmation-actions">
               <button type="button" className="logout-cancel" autoFocus onClick={() => setDeleteStaffTarget(null)} disabled={pending}>Cancel</button>
-              <button type="button" className="logout-confirm" disabled={pending} onClick={() => { const target = deleteStaffTarget; action("deleteStaffUser", { id: target.id }, false); setDeleteStaffTarget(null); }}>{pending ? "Deleting…" : "Delete Account"}</button>
+              <button type="button" className="logout-confirm" disabled={pending} onClick={() => { confirmAction("deleteStaffUser", deleteStaffTarget.id, ()=>setDeleteStaffTarget(null)); }}>{pending ? "Deleting…" : "Delete Account"}</button>
+              {confirmationError && <p role="alert" className="form-error">{confirmationError}</p>}
             </div>
           </div>
         </div>)}
@@ -1985,14 +2085,15 @@ export default function Workspace({ data }: {
             <p id="delete-appt-description">{deleteApptTarget.label} will be permanently removed. This cannot be undone.</p>
             <div className="logout-confirmation-actions">
               <button type="button" className="logout-cancel" autoFocus onClick={() => setDeleteApptTarget(null)} disabled={pending}>Cancel</button>
-              <button type="button" className="logout-confirm" disabled={pending} onClick={() => { const target = deleteApptTarget; action("deleteAppointment", { id: target.id }, false); setDeleteApptTarget(null); }}>{pending ? "Deleting…" : "Delete Entry"}</button>
+              <button type="button" className="logout-confirm" disabled={pending} onClick={() => { confirmAction("deleteAppointment", deleteApptTarget.id, ()=>setDeleteApptTarget(null)); }}>{pending ? "Deleting…" : "Delete Entry"}</button>
+              {confirmationError && <p role="alert" className="form-error">{confirmationError}</p>}
             </div>
           </div>
         </div>)}
       {editApptTarget && (<Modal className="care-modal edit-appointment-modal" title="Edit Appointment Details" subtitle="Update the appointment type or reason for this visit." onClose={() => setEditApptTarget(null)}>
-          <form className="care-form" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); action("editAppointment", { id: editApptTarget.id, service: String(f.get("service")), reason: String(f.get("reason") || "") }, false); setEditApptTarget(null); }}>
-            <label>Appointment type<select name="service" defaultValue={editApptTarget.service} required><option value="Physiotherapy session">Physiotherapy session · Rs 1,000</option><option value="Initial consultation">Initial consultation · Rs 1,500</option><option value="Chiropractic adjustment">Chiropractic adjustment · Rs 1,000</option><option value="Progress review">Progress review · Rs 800</option></select></label>
-            <label>Reason for visit<textarea name="reason" rows={3} defaultValue={editApptTarget.reason} placeholder="Enter reason for visit..."/></label>
+          <form ref={accountValidation.form} noValidate className="care-form" onSubmit={submitAccountForm(accountValidation,"editAppointment",f=>({id:editApptTarget.id,service:f.get("service"),reason:f.get("reason")}),()=>setEditApptTarget(null))}>
+            <label>Appointment type<select {...accountValidation.props("service")} name="service" defaultValue={editApptTarget.service} required><option value={editApptTarget.service}>{editApptTarget.service} · {money(editApptTarget.amount)} (current)</option>{data.services.filter(s=>s.active && s.practitioner_id===editApptTarget.practitioner_id && s.name!==editApptTarget.service).map(s=><option key={s.id} value={s.id}>{s.name} · {money(s.amount)}</option>)}</select>{accountValidation.error("service")}</label>
+            <label>Reason for visit<textarea {...accountValidation.props("reason")} name="reason" rows={3} defaultValue={editApptTarget.reason} placeholder="Enter reason for visit..."/>{accountValidation.error("reason")}</label>
             <div className="logout-confirmation-actions edit-appt-actions">
               <button type="button" className="logout-cancel" onClick={() => setEditApptTarget(null)} disabled={pending}>Cancel</button>
               <button type="submit" className="button primary" disabled={pending}>{pending ? "Saving…" : "Save Changes"}</button>
