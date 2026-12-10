@@ -191,3 +191,20 @@ test('administrator can create supported clinical specialties without giving the
   await assert.rejects(()=>createManagedUser(doctor,{name:'Unauthorized',email:'forbidden-'+specialty+'@example.test',role:specialty,password:'StrongPass123',phone:''}));
  }
 });
+
+test("unavailability blocks configured booking and rescheduling, and removal restores booking", async () => {
+    const { bookingSlots } = await import("../src/lib/scheduling");
+    for (let i=0;i<2;i++) await run('INSERT INTO slots(id,practitioner_id,starts_at) VALUES (?,?,?)', 'configured-'+i, doctor.id, new Date(Date.now()+(90+i)*86400000).toISOString());
+    const slots = (await bookingSlots(doctor)).filter(s => s.id.startsWith('configured-'));
+    assert.equal(slots.length, 2);
+    const first = slots[0], second = slots[1];
+    await run("INSERT INTO unavailable_slots(id,practitioner_id,starts_at) VALUES (?,?,?)", "blocked-test", doctor.id, first.starts_at);
+    assert(!(await bookingSlots(doctor)).some(s => s.starts_at === first.starts_at));
+    await assert.rejects(book(doctor, first.id, patient.id, "Initial consultation", ""), /no longer available/);
+    const appointment = await book(doctor, second.id, patient.id, "Initial consultation", "");
+    await assert.rejects(changeAppointment(doctor, appointment, "reschedule", first.id));
+    await run("DELETE FROM unavailable_slots WHERE id=?", "blocked-test");
+    await changeAppointment(doctor, appointment, "reschedule", first.id);
+    assert.equal((await one<{starts_at:string}>("SELECT starts_at FROM appointments WHERE id=?", appointment))!.starts_at, first.starts_at);
+    await assert.rejects(book(other, first.id, other.id, "Initial consultation", ""), /already booked/);
+});

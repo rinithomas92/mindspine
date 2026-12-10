@@ -1,3 +1,4 @@
+import { resolveBookingSlot } from "./scheduling";
 import { all, one, run, transaction, id, audit, notify } from "./db";
 import { hashPassword } from "./password";
 import { phoneInput, normalizePhone } from './phone';
@@ -30,18 +31,14 @@ export async function book(user: User, slotId: string, patientId: string, servic
         patientId = user.id;
     if (!await one("SELECT id FROM users WHERE id=? AND role=? AND active=1", patientId, "patient")) throw new FieldError("patientId","Select an active patient.");
     return await transaction(async () => {
-        const slot = await one<{
-            practitioner_id: string;
-            starts_at: string;
-            duration_minutes: number;
-        }>("SELECT s.* FROM slots s JOIN users u ON u.id=s.practitioner_id WHERE s.id=? AND u.active=1", slotId);
-        if (!(slot)) throw new FieldError("slotId", "This appointment slot is no longer available.");
+        const slot = await resolveBookingSlot(slotId ?? "");
+        if (!(slot)) throw new FieldError("slotId", "Your selected time is no longer available. Refresh the calendar and choose another date and time.");
         const service = await resolveService(slot.practitioner_id,serviceName);
         authorize(user.role !== "practitioner" || slot.practitioner_id === user.id);
         if (!(new Date(slot.starts_at).getTime() > Date.now())) throw new FieldError("slotId", "Choose a future appointment.");
         const slotEnd = new Date(slot.starts_at).getTime() + slot.duration_minutes * 60000;
         const conflicts = await all<{ starts_at: string; duration_minutes: number }>("SELECT starts_at,duration_minutes FROM appointments WHERE status!='cancelled' AND (practitioner_id=? OR patient_id=?)", slot.practitioner_id, patientId);
-        if (conflicts.some((a) => new Date(a.starts_at).getTime() < slotEnd && new Date(a.starts_at).getTime() + a.duration_minutes * 60000 > new Date(slot.starts_at).getTime())) throw new FieldError("slotId", "This time is already booked or overlaps an existing appointment. Please select another slot.");
+        if (conflicts.some((a) => new Date(a.starts_at).getTime() < slotEnd && new Date(a.starts_at).getTime() + a.duration_minutes * 60000 > new Date(slot.starts_at).getTime())) throw new FieldError("slotId", `${new Date(slot.starts_at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})} IST is already booked or overlaps an existing appointment for this patient or clinician. Refresh the calendar and choose another time.`);
         const appointmentId = id("APT");
         await run("INSERT INTO appointments(id,patient_id,practitioner_id,starts_at,duration_minutes,service,reason,amount) VALUES (?,?,?,?,?,?,?,?)", appointmentId, patientId, slot.practitioner_id, slot.starts_at, slot.duration_minutes, service.name, reason, service.amount);
         await run("INSERT INTO invoices(id,patient_id,appointment_id,amount) VALUES (?,?,?,?)", id("INV"), patientId, appointmentId, service.amount);
@@ -71,16 +68,13 @@ export async function changeAppointment(user: User, appointmentId: string, actio
                 await run("UPDATE invoices SET status='void' WHERE appointment_id=? AND status='unpaid'", a.id);
             }
             else {
-                const slot = await one<{
-                    practitioner_id: string;
-                    starts_at: string;
-                    duration_minutes: number;
-                }>("SELECT * FROM slots WHERE id=?", slotId ?? "");
+                const slot = await resolveBookingSlot(slotId ?? "");
+                if (!slot) throw new FieldError("slotId", "Your selected rescheduling time is no longer available. Refresh the calendar and choose another date and time.");
                 if (!(slot && slot.practitioner_id === a.practitioner_id)) throw new FieldError("slotId", "Choose a slot with the same practitioner.");
                 if (!(new Date(slot.starts_at).getTime() > Date.now())) throw new FieldError("slotId", "Choose a future slot.");
                 const slotEnd = new Date(slot.starts_at).getTime() + slot.duration_minutes * 60000;
                 const conflicts = await all<{ starts_at: string; duration_minutes: number }>("SELECT starts_at,duration_minutes FROM appointments WHERE status!='cancelled' AND id!=? AND (practitioner_id=? OR patient_id=?)", a.id, a.practitioner_id, a.patient_id);
-                if (conflicts.some((x) => new Date(x.starts_at).getTime() < slotEnd && new Date(x.starts_at).getTime() + x.duration_minutes * 60000 > new Date(slot.starts_at).getTime())) throw new FieldError("slotId", "This time overlaps an existing appointment.");
+                if (conflicts.some((x) => new Date(x.starts_at).getTime() < slotEnd && new Date(x.starts_at).getTime() + x.duration_minutes * 60000 > new Date(slot.starts_at).getTime())) throw new FieldError("slotId", `${new Date(slot.starts_at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})} IST overlaps an existing appointment for this patient or clinician. Choose another time. Your original appointment was preserved.`);
                 await run("UPDATE appointments SET starts_at=?,duration_minutes=?,status='confirmed',updated_at=CURRENT_TIMESTAMP WHERE id=?", slot.starts_at, slot.duration_minutes, a.id);
                 if (a.status === "cancelled")
                     await run("UPDATE invoices SET status='unpaid' WHERE appointment_id=? AND status='void'", a.id);

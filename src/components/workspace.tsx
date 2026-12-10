@@ -197,7 +197,6 @@ export default function Workspace({ data }: {
     const [deletePatientTarget, setDeletePatientTarget] = useState<{ id: string; name: string } | null>(null);
     const [deleteStaffTarget, setDeleteStaffTarget] = useState<{ id: string; name: string } | null>(null);
     const [deleteSlotTarget, setDeleteSlotTarget] = useState<{ id: string; label: string } | null>(null);
-    const [slotsShown, setSlotsShown] = useState(10);
     const [openPatientMenu, setOpenPatientMenu] = useState<string | null>(null);
     const [patientMenuPos, setPatientMenuPos] = useState<{ top: number; left: number } | null>(null);
     const [openApptMenu, setOpenApptMenu] = useState<string | null>(null);
@@ -217,20 +216,41 @@ export default function Workspace({ data }: {
     const [createWorkspace, setCreateWorkspace] = useState("physiotherapist");
     const [patientPortalAccess, setPatientPortalAccess] = useState(false);
     const patientValidation = useFieldValidation(dialog?.kind === 'user' && dialog.role === 'patient');
-    const accountValidation = useFieldValidation(!!dialog || !!editApptTarget);
+    const [scheduleKind, setScheduleKind] = useState<"availability" | "unavailability">("availability");
+    const generalValidation = useFieldValidation(!!dialog || !!editApptTarget);
+    const availabilityValidation = useFieldValidation(dialog?.kind === 'schedule');
+    const unavailabilityValidation = useFieldValidation(dialog?.kind === 'schedule');
+    const accountValidation = dialog?.kind === 'schedule' ? (scheduleKind === 'availability' ? availabilityValidation : unavailabilityValidation) : generalValidation;
     const profileValidation = useFieldValidation();
     const clinicValidation = useFieldValidation();
     const passwordValidation = useFieldValidation();
     useEffect(() => { if (dialog?.kind !== 'user') setPatientPortalAccess(false); }, [dialog]);
     const todayIST = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-    const [scheduleDate, setScheduleDate] = useState(todayIST);
-    const [scheduleMode, setScheduleMode] = useState<"single" | "weekly" | "range">("single");
-    const [scheduleWeekdays, setScheduleWeekdays] = useState<number[]>([]);
-    const [scheduleEndDate, setScheduleEndDate] = useState(todayIST);
-    const [scheduleDuration, setScheduleDuration] = useState("60");
-    const [scheduleCustomDuration, setScheduleCustomDuration] = useState(15);
-    const [scheduleStart, setScheduleStart] = useState(9 * 60);
-    const [scheduleSlots, setScheduleSlots] = useState<Array<{ minutes: number; duration: number }>>([]);
+    const initialSchedule = () => ({scheduleDate: todayIST, scheduleMode: "single" as "single" | "weekly" | "range", scheduleWeekdays: [] as number[], scheduleEndDate: todayIST, scheduleDuration: "60", scheduleCustomDuration: 15, scheduleStart: 9 * 60, scheduleSlots: [] as Array<{ minutes: number; duration: number }>, scheduleClinician: data.practitioners.find(p => data.user.role === "admin" || p.id === data.user.id)?.id ?? "", scheduleShown: 10});
+    const [scheduleDrafts, setScheduleDrafts] = useState({availability: initialSchedule(), unavailability: initialSchedule()});
+    function updateSchedule<K extends keyof typeof scheduleDrafts.availability>(key: K, value: typeof scheduleDrafts.availability[K] | ((current: typeof scheduleDrafts.availability[K]) => typeof scheduleDrafts.availability[K])) {
+        setScheduleDrafts(current => ({...current, [scheduleKind]: {...current[scheduleKind], [key]: typeof value === "function" ? (value as (v: typeof scheduleDrafts.availability[K]) => typeof scheduleDrafts.availability[K])(current[scheduleKind][key]) : value}}));
+    }
+    const scheduleDate = scheduleDrafts[scheduleKind].scheduleDate;
+    const setScheduleDate = (value: typeof scheduleDate | ((current: typeof scheduleDate) => typeof scheduleDate)) => updateSchedule("scheduleDate", value);
+    const scheduleMode = scheduleDrafts[scheduleKind].scheduleMode;
+    const setScheduleMode = (value: typeof scheduleMode | ((current: typeof scheduleMode) => typeof scheduleMode)) => updateSchedule("scheduleMode", value);
+    const scheduleWeekdays = scheduleDrafts[scheduleKind].scheduleWeekdays;
+    const setScheduleWeekdays = (value: typeof scheduleWeekdays | ((current: typeof scheduleWeekdays) => typeof scheduleWeekdays)) => updateSchedule("scheduleWeekdays", value);
+    const scheduleEndDate = scheduleDrafts[scheduleKind].scheduleEndDate;
+    const setScheduleEndDate = (value: typeof scheduleEndDate | ((current: typeof scheduleEndDate) => typeof scheduleEndDate)) => updateSchedule("scheduleEndDate", value);
+    const scheduleDuration = scheduleDrafts[scheduleKind].scheduleDuration;
+    const setScheduleDuration = (value: typeof scheduleDuration | ((current: typeof scheduleDuration) => typeof scheduleDuration)) => updateSchedule("scheduleDuration", value);
+    const scheduleCustomDuration = scheduleDrafts[scheduleKind].scheduleCustomDuration;
+    const setScheduleCustomDuration = (value: typeof scheduleCustomDuration | ((current: typeof scheduleCustomDuration) => typeof scheduleCustomDuration)) => updateSchedule("scheduleCustomDuration", value);
+    const scheduleStart = scheduleDrafts[scheduleKind].scheduleStart;
+    const setScheduleStart = (value: typeof scheduleStart | ((current: typeof scheduleStart) => typeof scheduleStart)) => updateSchedule("scheduleStart", value);
+    const scheduleSlots = scheduleDrafts[scheduleKind].scheduleSlots;
+    const setScheduleSlots = (value: typeof scheduleSlots | ((current: typeof scheduleSlots) => typeof scheduleSlots)) => updateSchedule("scheduleSlots", value);
+    const scheduleClinician = scheduleDrafts[scheduleKind].scheduleClinician;
+    const setScheduleClinician = (value: typeof scheduleClinician | ((current: typeof scheduleClinician) => typeof scheduleClinician)) => updateSchedule("scheduleClinician", value);
+    const scheduleShown = scheduleDrafts[scheduleKind].scheduleShown;
+    const setScheduleShown = (value: typeof scheduleShown | ((current: typeof scheduleShown) => typeof scheduleShown)) => updateSchedule("scheduleShown", value);
 
 
     const [careRecordsClinicianFilter, setCareRecordsClinicianFilter] = useState("all");
@@ -759,9 +779,9 @@ export default function Workspace({ data }: {
                     {isAdmin && tab === "overview" && <><button className="button secondary" onClick={() => setDialog({ kind: "user" })}><Plus size={16}/>Create User Account</button><button className="button primary" onClick={() => openBook()}><Plus size={16}/>New Appointment</button></>}
                     {!isAdmin && <><button className="button secondary" onClick={() => isPatient
                 ? navigate("records")
-                : (setSlotsShown(10), setDialog({ kind: "schedule" }))}>
+                : (setScheduleShown(10), setDialog({ kind: "schedule" }))}>
                       <CalendarDays size={16}/>
-                      {isPatient ? "My Care Records" : "Manage Availability"}
+                      {isPatient ? "My Care Records" : "Manage Unavailability"}
                     </button>
                     <button className="button primary" onClick={() => openBook()}>
                       <Plus size={18}/>
@@ -1331,12 +1351,12 @@ export default function Workspace({ data }: {
                                             ? (dialog.channel === "email"
                                                 ? (dialog.recordType === "invoice" ? "Email Invoice" : "Email Care Record")
                                                 : (dialog.recordType === "invoice" ? "Share Invoice via WhatsApp" : "Share Care Record via WhatsApp"))
-                                            : "Manage Availability"} subtitle={dialog.kind === "book"
+                                            : "Manage Scheduling"} subtitle={dialog.kind === "book"
                 ? (dialog.appointment ? "Choose a new available date and time for this visit." : "Select a patient, choose an available date and time, and confirm your appointment.")
                 : dialog.kind === "user" && dialog.role === "patient"
                     ? "Create a new patient profile to start their care journey."
                     : dialog.kind === "schedule"
-                        ? "Set your available slots so patients can book appointments."
+                        ? "Manage available and unavailable appointment times."
                         : dialog.kind === "note" && dialog.note
                             ? "Make changes to this clinical note and save."
                         : dialog.kind === "editStaffUser"
@@ -1460,7 +1480,7 @@ export default function Workspace({ data }: {
                 <div className="time-slot-grid" role="group" aria-label="Available time slots">
                   {chosenDay ? validSlots.length ? validSlots.map((slot) => (<button key={slot.id} type="button" className={selectedSlotId === slot.id ? "selected" : ""} onClick={() => setSelectedSlotId(slot.id)} aria-pressed={selectedSlotId === slot.id}>{time(slot.starts_at)}</button>)) : <p>No available time slots for this date.</p> : <p>Select an available date to see time slots.</p>}
                 </div>
-                <p className="availability-helper">Availability is based on Manage Availability settings.</p>
+                <p className="availability-helper">Choose a configured clinician slot. Unavailable and booked times are excluded.</p>
               </div>
               {!dialog.appointment && (<label>
                   Reason for visit <span className="muted">(optional)</span>
@@ -1910,6 +1930,10 @@ export default function Workspace({ data }: {
               <div className="care-modal-actions"><button type="button" className="button secondary" onClick={() => setDialog({ kind: "staffUser", user: person })} disabled={pending}>Cancel</button><button className="button primary" disabled={pending}>{pending ? "Saving…" : "Save Changes"}</button></div>
             </form>; })()}
           {dialog.kind === "schedule" && (<>
+                <div className={`tabs refined-tabs ${availabilityStyles.tabs}`} role="tablist" aria-label="Scheduling type" style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 4, padding: 4, borderRadius: 10, background: "#f1f5ef" }}>
+                  {([["availability", "Availability"], ["unavailability", "Unavailability"]] as const).map(([key, label]) => <button type="button" role="tab" aria-selected={scheduleKind === key} className={scheduleKind === key ? "active" : ""} key={key} onClick={() => setScheduleKind(key)} style={{ minHeight: 36, padding: "7px 10px", borderRadius: 7, border: 0, background: scheduleKind === key ? "#008c72" : "transparent", color: scheduleKind === key ? "#fff" : "#597064", fontSize: 13, fontWeight: 750, boxShadow: scheduleKind === key ? "0 4px 10px rgba(0,120,78,.16)" : "none" }}>{label}</button>)}
+                </div>
+              <div className={availabilityStyles.content}>
               <form ref={accountValidation.form} className={`care-form availability-form ${availabilityStyles.editor}`} onSubmit={e => {
                     e.preventDefault();
                     if (!scheduleSlots.length || pending) return;
@@ -1923,17 +1947,17 @@ export default function Workspace({ data }: {
                             startsAt:new Date(Date.parse(day+"T00:00:00+05:30")+slot.minutes*60000).toISOString(),
                             durationMinutes:slot.duration,
                         })));
-                        const result = await mutate("slots",{practitionerId,slots}).catch(()=>({ok:false,message:"Could not confirm the save. Check Upcoming Availability before retrying.",fieldErrors:undefined}));
+                        const result = await mutate(scheduleKind === "availability" ? "slots" : "blockTimes",{practitionerId,slots}).catch(()=>({ok:false,message:`Could not confirm the save. Check Upcoming ${scheduleKind === "availability" ? "Availability" : "Unavailability"} before retrying.`,fieldErrors:undefined}));
                         accountValidation.show(result.fieldErrors ?? {});
                         if (!result.ok) { if (!result.fieldErrors?.slots) setToast(result); return; }
                         setScheduleSlots([]);
-                        setToast({ ok: true, message: "Availability saved successfully." });
+                        setToast({ ok: true, message: `${scheduleKind === "availability" ? "Availability" : "Unavailability"} saved successfully.` });
                         router.refresh();
                     });
                 }}>
                 <label>
                   Clinician
-                  <select {...accountValidation.props("practitionerId")} aria-label="Clinician" name="practitionerId" required>
+                  <select {...accountValidation.props("practitionerId")} aria-label="Clinician" name="practitionerId" required value={scheduleClinician} onChange={e => setScheduleClinician(e.target.value)}>
                     {data.practitioners
                     .filter((p) => isAdmin || p.id === u.id)
                     .map((p) => (<option key={p.id} value={p.id}>
@@ -1946,27 +1970,27 @@ export default function Workspace({ data }: {
                   <label>Date<DatePicker {...accountValidation.props("scheduleDate")} value={scheduleDate} min={todayIST} required onChange={e=>setScheduleDate(e.target.value)}/>{accountValidation.error("scheduleDate")}</label>
                   {scheduleMode !== "single" && <label>End date<DatePicker {...accountValidation.props("scheduleEndDate")} value={scheduleEndDate} min={scheduleDate} required readOnly={scheduleMode === "weekly"} onChange={e=>setScheduleEndDate(e.target.value)}/>{accountValidation.error("scheduleEndDate")}</label>}
                 </div>
-                {scheduleMode === "weekly" && <fieldset style={{ border: 0, padding: 0, margin: 0 }}><legend style={{ marginBottom: 8, color: "#102536", fontSize: 13, fontWeight: 750 }}>Available days</legend><div style={{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", gap: 5 }}>{[[0,"Sun"],[1,"Mon"],[2,"Tue"],[3,"Wed"],[4,"Thu"],[5,"Fri"],[6,"Sat"]].map(([day,label]) => { const selected = scheduleWeekdays.includes(day as number); return <label key={day} style={{ display: "grid", placeItems: "center", minHeight: 32, padding: "5px 2px", borderRadius: 7, background: selected ? "#008c72" : "#f1f5ef", color: selected ? "#fff" : "#65776d", fontSize: 12, fontWeight: 750, cursor: "pointer" }}><input type="checkbox" checked={selected} onChange={() => setScheduleWeekdays(v => selected ? v.filter(x => x !== day) : [...v, day as number])} style={{ position: "absolute", opacity: 0, pointerEvents: "none" }}/>{label}</label>; })}</div></fieldset>}
+                {scheduleMode === "weekly" && <fieldset style={{ border: 0, padding: 0, margin: 0 }}><legend style={{ marginBottom: 8, color: "#102536", fontSize: 13, fontWeight: 750 }}>Unavailable days</legend><div style={{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", gap: 5 }}>{[[0,"Sun"],[1,"Mon"],[2,"Tue"],[3,"Wed"],[4,"Thu"],[5,"Fri"],[6,"Sat"]].map(([day,label]) => { const selected = scheduleWeekdays.includes(day as number); return <label key={day} style={{ display: "grid", placeItems: "center", minHeight: 32, padding: "5px 2px", borderRadius: 7, background: selected ? "#008c72" : "#f1f5ef", color: selected ? "#fff" : "#65776d", fontSize: 12, fontWeight: 750, cursor: "pointer" }}><input type="checkbox" checked={selected} onChange={() => setScheduleWeekdays(v => selected ? v.filter(x => x !== day) : [...v, day as number])} style={{ position: "absolute", opacity: 0, pointerEvents: "none" }}/>{label}</label>; })}</div></fieldset>}
                 <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 10, alignItems: "start" }}><label style={{ minWidth: 0 }}>Duration<select value={scheduleDuration} onChange={e => setScheduleDuration(e.target.value)}><option value="30">30 minutes</option><option value="60">60 minutes</option><option value="custom">Custom</option></select></label><label style={{ minWidth: 0 }}>Start time<div style={{ display: "flex", width: "100%", minWidth: 0, gap: 6, marginTop: 9 }}><select {...accountValidation.props("startTime")} aria-label="Start hour" value={Math.floor(scheduleStart / 60) % 12 || 12} onChange={e => { const h = Number(e.target.value) % 12 + (scheduleStart >= 720 ? 12 : 0); setScheduleStart(h * 60 + scheduleStart % 60); }} style={{ flex: "1 1 0", minWidth: 0 }}>{Array.from({ length: 12 }, (_, i) => i + 1).map(h => <option key={h} value={h}>{String(h).padStart(2, "0")}</option>)}</select><select aria-label="Start minute" value={scheduleStart % 60} onChange={e => setScheduleStart(Math.floor(scheduleStart / 60) * 60 + Number(e.target.value))} style={{ flex: "1 1 0", minWidth: 0 }}>{[0, 15, 30, 45].map(m => <option key={m} value={m}>{String(m).padStart(2, "0")}</option>)}</select><select aria-label="Start period" value={scheduleStart >= 720 ? "PM" : "AM"} onChange={e => { const h = Math.floor(scheduleStart / 60) % 12; setScheduleStart((h + (e.target.value === "PM" ? 12 : 0)) * 60 + scheduleStart % 60); }} style={{ flex: "1.15 1 0", minWidth: 0 }}><option>AM</option><option>PM</option></select></div></label></div>{scheduleDuration === "custom" && <label style={{ minWidth: 0 }}>Custom duration (15–240 min)<input type="number" {...accountValidation.props("durationMinutes")} min="15" max="240" step="15" value={scheduleCustomDuration} onChange={e => setScheduleCustomDuration(Number(e.target.value))}/></label>}
                 {accountValidation.error("startTime")}{accountValidation.error("durationMinutes")}
                 <div className="availability-add-panel">
                   <span className="care-form-icon"><Clock3 size={25}/></span>
                   <div>
-                    <h3>Add Available Slot</h3>
-                    <p>Add a slot in 15-minute increments. The next available time is suggested automatically.</p>
+                    <h3>{scheduleKind === "availability" ? "Add Available Period" : "Add Unavailable Period"}</h3>
+                    <p>{scheduleKind === "availability" ? "Select a period to make available in 15-minute increments." : "Select a period to block in 15-minute increments."}</p>
                   </div>
                   <button type="button" className="button primary" disabled={pending} style={{ minHeight: 42, padding: "0 16px", fontSize: 14, borderRadius: 8 }} onClick={() => { const duration = scheduleDuration === "custom" ? scheduleCustomDuration : Number(scheduleDuration); if (duration < 15 || duration > 240 || duration % 15) { accountValidation.show({durationMinutes:"Duration must be 15–240 minutes in 15-minute increments."}); return; } if (scheduleSlots.some(s => s.minutes === scheduleStart || (s.minutes < scheduleStart + duration && s.minutes + s.duration > scheduleStart))) { accountValidation.show({startTime:"That slot overlaps a selected slot."}); return; } accountValidation.show({}); setScheduleSlots(v => [...v, { minutes: scheduleStart, duration }].sort((a, b) => a.minutes - b.minutes)); setScheduleStart(v => Math.min(23 * 60 + 45, v + duration)); }}>
                     Add Slot
                   </button>
                 </div>
                 {scheduleSlots.length > 0 && <div className="slot-list" aria-label="Selected appointments" style={{ width: "100%", marginTop: 10, marginBottom: 8, padding: "4px 10px", borderRadius: 10 }}>{scheduleSlots.map((slot, index) => <div className="slot-row" key={`${slot.minutes}-${index}`} style={{ width: "100%", minHeight: 38, padding: "6px 0", display: "grid", gridTemplateColumns: "minmax(0,1fr) auto auto", alignItems: "center", gap: 9 }}><span><strong>{timeLabel(slot.minutes)} – {timeLabel(slot.minutes + slot.duration)}</strong></span><span style={{ padding: "3px 7px", borderRadius: 999, background: "#e7f4e7", color: "#08704f", fontSize: 11, fontWeight: 800, whiteSpace: "nowrap" }}>{slot.duration} min</span><button type="button" className="icon-button danger-outline" style={{ width: 28, height: 28 }} aria-label={`Remove ${timeLabel(slot.minutes)} appointment`} onClick={() => setScheduleSlots(v => v.filter((_, i) => i !== index))}><X size={14}/></button></div>)}</div>}
-                <p tabIndex={-1} {...accountValidation.props("slots")} className="form-note">Preview: {scheduleDates().length} date(s) × {scheduleSlots.length} slot(s) = {scheduleDates().length * scheduleSlots.length} availability entries.</p>
+                <p tabIndex={-1} {...accountValidation.props("slots")} className="form-note">Preview: {scheduleDates().length} date(s) × {scheduleSlots.length} slot(s) = {scheduleDates().length * scheduleSlots.length} {scheduleKind === "availability" ? "available slots" : "blocked periods"}.</p>
                 {accountValidation.error("slots")}
               </form>
-              {(() => { const openSlots = data.slots.filter((s) => new Date(s.starts_at).getTime() > Date.now()); return (<>
-                <div className="availability-list-head"><h3 className="spaced">Upcoming Availability</h3><p>Manage or remove your upcoming available slots. Booked slots can&apos;t be removed here.</p></div>
+              {(() => { const openSlots = (scheduleKind === "availability" ? data.explicitSlots : data.unavailableSlots).filter((s) => new Date(s.starts_at).getTime() > Date.now()); return (<>
+                <div className="availability-list-head"><h3 className="spaced">Upcoming {scheduleKind === "availability" ? "Availability" : "Unavailability"}</h3><p>{scheduleKind === "availability" ? "Manage explicitly added available slots. Booked slots can't be removed here." : "Remove a blocked period to make it available for booking again."}</p></div>
                 <div className="slot-list">
-                  {openSlots.length ? openSlots.slice(0, slotsShown).map((s) => (<div className="slot-row" key={s.id}>
+                  {openSlots.length ? openSlots.slice(0, scheduleShown).map((s) => (<div className="slot-row" key={s.id}>
                       <span>
                         <strong>
                           {date(s.starts_at)} · {time(s.starts_at)} – {time(new Date(Date.parse(s.starts_at) + s.duration_minutes * 60_000).toISOString())}
@@ -1976,13 +2000,13 @@ export default function Workspace({ data }: {
                       {s.booked ? <Badge tone="confirmed">Booked</Badge> : <button className="icon-button danger-outline" disabled={pending} onClick={() => openConfirmation(setDeleteSlotTarget, { id: s.id, label: `${date(s.starts_at)} · ${time(s.starts_at)}` })}>
                         <span className="sr-only">Remove</span><Trash2 size={16}/>
                       </button>}
-                    </div>)) : <p className="empty-detail-copy">No available slots yet. Add one above.</p>}
+                    </div>)) : <p className="empty-detail-copy">{scheduleKind === "availability" ? "No upcoming availability records." : "No blocked times. Configured availability is available for booking."}</p>}
                 </div>
-                {openSlots.length > slotsShown && <button type="button" className="button secondary full" onClick={() => setSlotsShown(slotsShown + 10)}>Show 10 more ({openSlots.length - slotsShown} remaining)</button>}
+                {openSlots.length > scheduleShown && <button type="button" className="button secondary full" onClick={() => setScheduleShown(scheduleShown + 10)}>Show 10 more ({openSlots.length - scheduleShown} remaining)</button>}
               </>); })()}
               <div className="care-modal-actions">
                 <button type="button" className="button secondary" onClick={() => { setScheduleSlots([]); setDialog(null); }} disabled={pending}>Cancel</button>
-                <button type="button" className="button primary" onClick={() => { const form = document.querySelector<HTMLFormElement>(".availability-form"); form?.requestSubmit(); }} disabled={pending || !scheduleSlots.length}>{pending ? "Saving…" : "Save Availability"}</button>
+                <button type="button" className="button primary" onClick={() => { const form = document.querySelector<HTMLFormElement>(".availability-form"); form?.requestSubmit(); }} disabled={pending || !scheduleSlots.length}>{pending ? "Saving…" : `Save ${scheduleKind === "availability" ? "Availability" : "Unavailability"}`}</button>
               </div>
               {deleteSlotTarget && (<dialog className={availabilityStyles.confirmation} ref={element => { if (element && !element.open) element.showModal(); }} aria-labelledby="delete-slot-title" aria-describedby="delete-slot-description" onKeyDown={event => event.stopPropagation()} onCancel={event => { event.preventDefault(); event.stopPropagation(); setDeleteSlotTarget(null); }}>
                   <div className="logout-confirmation" role="dialog" aria-modal="true" aria-labelledby="delete-slot-title" aria-describedby="delete-slot-description">
@@ -1992,15 +2016,16 @@ export default function Workspace({ data }: {
                     <div className="logout-confirmation-icon" aria-hidden="true">
                       <Trash2 size={30}/>
                     </div>
-                    <h2 id="delete-slot-title">Remove this slot?</h2>
-                    <p id="delete-slot-description">{deleteSlotTarget.label} will no longer be available for patients to book.</p>
+                    <h2 id="delete-slot-title">{scheduleKind === "availability" ? "Remove this available slot?" : "Make this time available?"}</h2>
+                    <p id="delete-slot-description">{deleteSlotTarget.label} {scheduleKind === "availability" ? "will be removed from booking availability." : "will become available for patients to book."}</p>
                     <div className="logout-confirmation-actions">
                       <button type="button" className="logout-cancel" autoFocus onClick={() => setDeleteSlotTarget(null)} disabled={pending}>Cancel</button>
-                      <button type="button" className="logout-confirm" disabled={pending} onClick={() => { confirmAction("deleteSlot", deleteSlotTarget.id, ()=>setDeleteSlotTarget(null)); }}>{pending ? "Removing…" : "Remove Slot"}</button>
+                      <button type="button" className="logout-confirm" disabled={pending} onClick={() => { confirmAction(scheduleKind === "availability" ? "deleteSlot" : "unblockTime", deleteSlotTarget.id, ()=>setDeleteSlotTarget(null)); }}>{pending ? "Removing…" : scheduleKind === "availability" ? "Remove Slot" : "Unblock Time"}</button>
               {confirmationError && <p role="alert" className="form-error">{confirmationError}</p>}
                     </div>
                   </div>
                 </dialog>)}
+              </div>
             </>)}
           {dialog.kind === "staffUser" && (() => { const person = dialog.user; const role = person.role === "admin" ? "Administrator" : clinicianLabel(person.specialty); const canBrand = person.role === "practitioner"; return <div className="staff-account-detail"><div className="staff-detail-hero"><div className="person detail-person"><Avatar name={person.name} avatar={person.avatar} size="large"/><div><h3>{person.name}</h3><p>{person.email}</p><div className="staff-badges"><Badge>{role}</Badge><Badge tone={person.active ? "completed" : "cancelled"}>{person.active ? "Active" : "Inactive"}</Badge></div></div></div><div className="staff-detail-actions"><button type="button" className="button secondary" onClick={() => setDialog({ kind: "editStaffUser", user: person })}><Pencil size={16}/>Edit User</button><button type="button" className="button secondary" onClick={() => setDialog({ kind: "reset", user: person })}><ShieldCheck size={16}/>Reset Password</button>{person.id !== u.id && <button type="button" className="button danger" disabled={pending} onClick={() => action("toggleUser", { id: person.id }, false)}>{person.active ? "Deactivate" : "Reactivate"}</button>}</div></div><div className="staff-detail-grid"><section className="staff-detail-section"><h4><Users size={18}/>Profile Details</h4><div className="staff-detail-row"><span>Full Name</span><strong>{person.name}</strong></div><div className="staff-detail-row"><span>Account Created</span><strong>{person.created_at ? date(person.created_at, { day: "2-digit", month: "short", year: "numeric" }) : "—"}</strong></div></section><section className="staff-detail-section"><h4><Mail size={18}/>Contact Information</h4><div className="staff-detail-row"><span>Email Address</span><strong className="staff-detail-value">{person.email || "Not provided"}</strong></div><div className="staff-detail-row"><span>Phone Number</span><strong>{person.phone || "Not provided"}</strong></div></section><section className="staff-detail-section"><h4><Building2 size={18}/>Workspace / Role</h4><div className="staff-role-panel"><span>Workspace</span><strong>{role}</strong></div></section><section className="staff-detail-section"><h4><ShieldCheck size={18}/>Account Access <Badge tone={person.active ? "completed" : "cancelled"}>{person.active ? "Active" : "Inactive"}</Badge></h4><p>This user has access to the selected workspace based on their role and permissions.</p></section>{canBrand && <section className="staff-detail-section staff-logo-section"><h4><FileText size={18}/>Practice / Report Logo</h4>{person.practitioner_logo ? <img src={person.practitioner_logo} alt="Practice logo"/> : <div className="staff-logo-empty">MindSpine default branding<br/><small>No custom logo uploaded.</small></div>}<p>Used on invoices and report generation for this practitioner.</p></section>}<section className="staff-detail-section"><h4><CalendarDays size={18}/>Activity / Access Summary</h4><div className="staff-detail-row"><span>Account Status</span><strong>{person.active ? "Active" : "Inactive"}</strong></div><div className="staff-detail-row"><span>Last Active</span><strong>{person.id === u.id ? "Today" : "—"}</strong></div></section></div></div>; })()}          {dialog.kind === "patient" && (() => { const patientVisits = patientAppointments(dialog.patient.id); const completedCount = patientCompletedVisits(dialog.patient.id); const next = patientNextAppointment(dialog.patient.id); const lastVisit = patientLastVisit(dialog.patient.id); const files = data.files.filter((f) => f.patient_id === dialog.patient.id); const patientNotes = data.notes.filter((n) => n.patient_id === dialog.patient.id).sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at)); return <div className="patient-detail-view"><div className="detail-hero patient-detail-hero"><div className="person detail-person"><Avatar name={dialog.patient.name} avatar={dialog.patient.avatar} size="large"/><div><h3>{dialog.patient.name}</h3><p>{patientCode(dialog.patient)}</p></div></div><div className="detail-contact-list"><span><Mail size={17}/>{dialog.patient.email}</span><span><Clock3 size={17}/>{dialog.patient.phone || "No phone number recorded"}</span><span><CalendarDays size={17}/>{dialog.patient.date_of_birth ? date(dialog.patient.date_of_birth, { day: "2-digit", month: "short", year: "numeric" }) : "Date of birth not recorded"}</span><span><Users size={17}/>{dialog.patient.gender || "Gender not recorded"}</span>{dialog.patient.referral_source && <span><ExternalLink size={17}/>Referred via {dialog.patient.referral_source}</span>}</div><div className="patient-stat-strip"><span><strong>{completedCount}</strong><small>Completed visits</small></span><span><strong>{next ? date(next.starts_at, { day: "2-digit", month: "short", year: "numeric" }) : "--"}</strong><small>Next appointment</small></span><span><strong>{lastVisit ? date(lastVisit.starts_at, { day: "2-digit", month: "short", year: "numeric" }) : "--"}</strong><small>Last visit</small></span><span><strong>{files.length}</strong><small>Documents</small></span></div></div><div className="detail-grid patient-detail-grid"><section className="detail-card"><div className="detail-card-head"><CalendarDays size={19}/><h3>Medical History</h3></div><p className="empty-detail-copy">{dialog.patient.history || "No medical history recorded yet. Add relevant medical history, past injuries, conditions or other clinical information."}</p></section><section className="detail-card"><div className="detail-card-head"><FileText size={19}/><h3>Current Concerns / Notes</h3></div>{patientNotes.length ? <><p className="empty-detail-copy">{patientNotes[0].notes}</p><small className="muted">{date(patientNotes[0].created_at, { day: "numeric", month: "short", year: "numeric" })} · {patientNotes[0].practitioner}{patientNotes.length > 1 ? ` · ${patientNotes.length} notes on file` : ""}</small></> : <p className="empty-detail-copy">No current concerns recorded yet. Document the patient's current concerns, goals and any other important notes.</p>}</section><section className="detail-card"><div className="detail-card-head"><FileText size={19}/><h3>Clinical Documents</h3></div>{files.length ? files.map((f) => <a className="file-row" key={f.id} href={'/api/files?id=' + f.id + '&download=1'}><Paperclip size={15}/>{f.name}<Download size={15}/></a>) : <p className="empty-detail-copy">No documents uploaded yet. Upload reports, prescriptions, assessment notes or other relevant files.</p>}{isDoctor && <button type="button" className="button secondary" onClick={() => { setUploadDefaultPatientId(dialog.patient.id); setDialog(null); setShowUploadPanel(true); }}><Upload size={15}/>Upload document</button>}</section><section className="detail-card"><div className="detail-card-head"><Clock3 size={19}/><h3>Visit History</h3></div>{patientVisits.length ? patientVisits.map((a) => <div className="visit-row" key={a.id}><span><strong>{date(a.starts_at, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</strong><small>{time(a.starts_at)} - {time(appointmentEnd(a))}</small></span><span><strong>{a.service}</strong><small>{a.practitioner}</small></span><Badge tone={isOverdue(a) ? "overdue" : a.status}>{appointmentStatusLabel(a)}</Badge></div>) : <p className="empty-detail-copy">No visit history recorded yet.</p>}</section></div><div className="detail-actions-bar">{dialog.patient.portal_access === 0 && <button type="button" className="button secondary" onClick={()=>setDialog({kind:"reset",user:dialog.patient})}><ShieldCheck size={16}/>Enable Portal Access</button>}<button type="button" className="button secondary" onClick={() => setDialog({ kind: "editPatient", patient: dialog.patient })}><FileText size={16}/>Edit Patient</button><button className="button primary" onClick={() => openBook(undefined, dialog.patient)}><CalendarDays size={16}/>Book Appointment</button><button type="button" className="button danger" onClick={() => { const target = dialog.patient; setDialog(null); openConfirmation(setDeletePatientTarget, { id: target.id, name: target.name }); }}><Trash2 size={16}/>Delete Patient</button></div></div>; })()}
         </Modal>)}

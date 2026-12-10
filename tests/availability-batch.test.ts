@@ -25,7 +25,7 @@ test('availability batches reject overlaps without partial writes and serialize 
     await initializeDatabase();
     assert.equal((await one<{password:string}>("SELECT password FROM users WHERE id='legacy'"))!.password,'!portal-disabled');
     const {verifyDatabaseSchema}=await import('../src/lib/schema-check');
-    assert.equal((await verifyDatabaseSchema()).tables,15);
+    assert.equal((await verifyDatabaseSchema()).tables,16);
     await run("INSERT INTO users(id,name,email,password,role) VALUES ('c','Clinician','c@example.test','unused','practitioner')");
     const clinician = (await one<User>("SELECT * FROM users WHERE id='c'"))!;
     const first = Math.ceil(Date.now()/900000)*900000 + 86400000;
@@ -44,7 +44,7 @@ test('availability batches reject overlaps without partial writes and serialize 
     const repeated=await Promise.allSettled([save(240),save(240)]);
     assert(repeated.every(result=>result.status==='fulfilled'));
     assert.equal((await all('SELECT id FROM slots')).length,3);
-    await assert.rejects(saveAvailability(clinician,{practitionerId:'c',slots:[{...slot(240),durationMinutes:60}]}),/overlaps/);
+    await assert.rejects(saveAvailability(clinician,{practitionerId:'c',slots:[{...slot(240),durationMinutes:60}]}),/duplicate/);
     await saveAvailability(clinician,{practitionerId:'c',slots:Array.from({length:371},(_,day)=>slot(1440*(day+2)))});
     assert.equal((await all('SELECT id FROM slots')).length,374);
     await run('DROP INDEX service_names');

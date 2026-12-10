@@ -14,7 +14,7 @@ import {initialPassword} from '@/lib/patient-input';
 import {collectFieldErrors, FieldError, type FieldErrors} from '@/lib/field-errors';
 import {canonicalPhoneSql} from '@/lib/login-identifiers';
 import {saveService} from '@/lib/services';
-import {saveAvailability} from '@/lib/availability';
+import {saveAvailability, saveUnavailability} from '@/lib/availability';
 const text = z.string().trim().min(1, "This field is required.").max(200, "Must be 200 characters or fewer.");
 const email = z
     .email("Enter a valid email address.")
@@ -442,18 +442,27 @@ export async function mutate(action: string, payload: unknown): Promise<Result> 
                 } : payload);
                 break;
             }
-            case "deleteSlot": {
+            case "blockTime":
+            case "blockTimes": {
+                await saveUnavailability(user, action === "blockTime" ? {
+                    practitionerId: (payload as {practitionerId?:string})?.practitionerId,
+                    slots: [payload],
+                } : payload);
+                break;
+            }
+            case "deleteSlot":
+            case "unblockTime": {
                 authorize(user.role !== "patient");
                 const d = z.object({ id: text }).parse(payload);
                 await transaction(async () => {
                     const slot = await one<{
                         practitioner_id: string;
                         starts_at: string;
-                    }>("SELECT * FROM slots WHERE id=?", d.id);
+                    }>(`SELECT * FROM ${action === "deleteSlot" ? "slots" : "unavailable_slots"} WHERE id=?`, d.id);
                     authorize(slot && (user.role === "admin" || slot.practitioner_id === user.id));
-                    authorize(!await one("SELECT id FROM appointments WHERE practitioner_id=? AND starts_at=? AND status!='cancelled'", slot.practitioner_id, slot.starts_at), "This slot has an appointment and cannot be removed.");
-                    await run("DELETE FROM slots WHERE id=?", d.id);
-                    await audit(user.id, "schedule.slot_removed", d.id);
+                    if (action === "deleteSlot") authorize(!await one("SELECT id FROM appointments WHERE practitioner_id=? AND starts_at=? AND status!='cancelled'", slot.practitioner_id, slot.starts_at), "This slot has an appointment and cannot be removed. Keep the slot or reschedule the appointment first.");
+                    await run(`DELETE FROM ${action === "deleteSlot" ? "slots" : "unavailable_slots"} WHERE id=?`, d.id);
+                    await audit(user.id, action === "deleteSlot" ? "schedule.slot_removed" : "schedule.time_unblocked", d.id);
                 });
                 break;
             }
@@ -482,8 +491,11 @@ export async function mutate(action: string, payload: unknown): Promise<Result> 
             appointment: "Appointment updated successfully.",
             editAppointment: "Appointment details updated.",
             deleteAppointment: "Appointment deleted.",
-            slot: "Availability slot added.",
+            slot: "Availability saved successfully.",
+            slots: "Availability saved successfully.",
             deleteSlot: "Availability slot removed.",
+            blockTime: "Time marked unavailable.",
+            unblockTime: "Time is available for booking again.",
             note: "Clinical note saved.",
             physio: "Record saved.",
             progressEntry: "Progress entry saved.",

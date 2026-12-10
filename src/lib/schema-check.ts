@@ -6,6 +6,7 @@ const requiredColumns: Record<string, string[]> = Object.fromEntries(Object.entr
   users: 'id name email password role active phone date_of_birth gender referral_source history avatar practitioner_logo specialty created_at',
   sessions: 'token user_id expires_at',
   slots: 'id practitioner_id starts_at duration_minutes',
+  unavailable_slots: 'id practitioner_id starts_at duration_minutes',
   appointments: 'id patient_id practitioner_id starts_at duration_minutes service status reason amount created_at updated_at',
   notes: 'id patient_id practitioner_id appointment_id diagnosis notes plan published created_at assessment_json',
   invoices: 'id patient_id appointment_id amount status payment_reference created_at',

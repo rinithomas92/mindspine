@@ -105,6 +105,8 @@ export type AppData = {
     invoices: Invoice[];
     notifications: Notification[];
     slots: Slot[];
+    explicitSlots: Slot[];
+    unavailableSlots: Slot[];
     files: FileRecord[];
     audits: Audit[];
     settings: {

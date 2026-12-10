@@ -1,3 +1,4 @@
+import { bookingSlots } from "./scheduling";
 import type {PhysioRecord} from "./physio";
 import { patientNote } from './note-visibility';
 import { all, audit } from "./db";
@@ -38,7 +39,7 @@ export async function getAppData(user: User): Promise<AppData> {
             ? all<User>(`SELECT ${publicUser},'' history FROM users ORDER BY role,name`) : [],
         all<User>(`SELECT ${publicUser},'' history FROM users WHERE role='practitioner' AND active=1 ORDER BY name`),
         all<Notification>("SELECT * FROM notifications WHERE user_id=? ORDER BY created_at DESC LIMIT 100", user.id),
-        all<Slot>(`SELECT s.*,u.name practitioner,EXISTS(SELECT 1 FROM appointments a WHERE a.practitioner_id=s.practitioner_id AND a.starts_at=s.starts_at AND a.status!='cancelled') booked FROM slots s JOIN users u ON u.id=s.practitioner_id WHERE u.active=1 AND s.starts_at>? ${user.role === "practitioner" ? "AND s.practitioner_id=?" : ""} ORDER BY s.starts_at LIMIT 500`, new Date().toISOString(), ...(user.role === "practitioner" ? [user.id] : [])),
+        bookingSlots(user),
         user.role === "admin"
             ? []
             : all<FileRecord>(`SELECT f.id,f.patient_id,f.name,f.mime,f.size,f.created_at,f.appointment_id,f.document_type,f.description,u.name uploaded_by FROM files f JOIN users u ON u.id=f.uploaded_by WHERE ${user.role === "patient" ? "f.patient_id=?" : "f.patient_id IN (SELECT patient_id FROM appointments WHERE practitioner_id=? UNION SELECT patient_id FROM care_links WHERE clinician_id=?)"} ORDER BY f.created_at DESC`, ...user.role === "patient" ? [user.id] : [user.id,user.id]),
@@ -98,6 +99,8 @@ export async function getAppData(user: User): Promise<AppData> {
         practitioners,
         notifications,
         slots,
+        explicitSlots: user.role === 'patient' ? [] : await all<Slot>(`SELECT s.*,u.name practitioner,0 booked FROM slots s JOIN users u ON u.id=s.practitioner_id WHERE s.starts_at>? ${user.role === 'practitioner' ? 'AND s.practitioner_id=?' : ''} ORDER BY s.starts_at`, new Date().toISOString(), ...(user.role === 'practitioner' ? [user.id] : [])).then(rows => rows.map(s => ({...s, booked: Number(appointments.some(a => a.status !== 'cancelled' && a.practitioner_id === s.practitioner_id && Date.parse(a.starts_at) < Date.parse(s.starts_at) + s.duration_minutes*60000 && Date.parse(s.starts_at) < Date.parse(a.starts_at) + a.duration_minutes*60000))}))),
+        unavailableSlots: user.role === "patient" ? [] : await all<Slot>(`SELECT s.*,u.name practitioner,0 booked FROM unavailable_slots s JOIN users u ON u.id=s.practitioner_id WHERE s.starts_at>? ${user.role === "practitioner" ? "AND s.practitioner_id=?" : ""} ORDER BY s.starts_at`,new Date().toISOString(),...(user.role === "practitioner" ? [user.id] : [])),
         files,
         audits,
         settings: {

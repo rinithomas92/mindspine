@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Pool, types, type PoolClient } from 'pg';
-import { sqliteSchema, postgresSchema, careLinksSchema, physioSchema } from './schema';
+import { sqliteSchema, postgresSchema, careLinksSchema, physioSchema, unavailableSchema } from './schema';
 import {identifierIndexes, planIdentifierMigration} from './login-identifiers';
 
 // Never use ephemeral filesystem storage on Vercel.
@@ -117,6 +117,8 @@ function sqlite() {
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
   }
+  store.sqlite.exec(unavailableSchema);
+  if (!store.sqlite.prepare("PRAGMA table_info(unavailable_slots)").all().some(c => c.name === "duration_minutes")) store.sqlite.exec("ALTER TABLE unavailable_slots ADD COLUMN duration_minutes INTEGER NOT NULL DEFAULT 60");
   return store.sqlite;
 }
 async function locked<T>(fn:()=>Promise<T>):Promise<T> {
@@ -173,7 +175,7 @@ export async function transaction<T>(fn:()=>Promise<T>|T):Promise<T>{
     }finally{client.release();}
   }
 }
-async function initializeBaseDatabase(){if(connectionString)await pool().query(postgresSchema + careLinksSchema + physioSchema + "ALTER TABLE users ADD COLUMN IF NOT EXISTS specialty TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS date_of_birth TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS gender TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_source TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS practitioner_logo TEXT NOT NULL DEFAULT ''; ALTER TABLE notes ADD COLUMN IF NOT EXISTS assessment_json TEXT NOT NULL DEFAULT ''; ALTER TABLE notes ALTER COLUMN appointment_id DROP NOT NULL; ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar TEXT NOT NULL DEFAULT ''; ALTER TABLE files ADD COLUMN IF NOT EXISTS appointment_id TEXT REFERENCES appointments(id); ALTER TABLE files ADD COLUMN IF NOT EXISTS document_type TEXT NOT NULL DEFAULT ''; ALTER TABLE files ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''; ALTER TABLE appointments ADD COLUMN IF NOT EXISTS updated_at TEXT NOT NULL DEFAULT ''; UPDATE appointments SET updated_at=created_at WHERE updated_at=''; ALTER TABLE appointments ALTER COLUMN updated_at SET DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'));");else sqlite();}
+async function initializeBaseDatabase(){if(connectionString)await pool().query(postgresSchema + careLinksSchema + physioSchema + unavailableSchema + "ALTER TABLE unavailable_slots ADD COLUMN IF NOT EXISTS duration_minutes INTEGER NOT NULL DEFAULT 60;" + "ALTER TABLE users ADD COLUMN IF NOT EXISTS specialty TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS date_of_birth TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS gender TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_source TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS practitioner_logo TEXT NOT NULL DEFAULT ''; ALTER TABLE notes ADD COLUMN IF NOT EXISTS assessment_json TEXT NOT NULL DEFAULT ''; ALTER TABLE notes ALTER COLUMN appointment_id DROP NOT NULL; ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar TEXT NOT NULL DEFAULT ''; ALTER TABLE files ADD COLUMN IF NOT EXISTS appointment_id TEXT REFERENCES appointments(id); ALTER TABLE files ADD COLUMN IF NOT EXISTS document_type TEXT NOT NULL DEFAULT ''; ALTER TABLE files ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''; ALTER TABLE appointments ADD COLUMN IF NOT EXISTS updated_at TEXT NOT NULL DEFAULT ''; UPDATE appointments SET updated_at=created_at WHERE updated_at=''; ALTER TABLE appointments ALTER COLUMN updated_at SET DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'));");else sqlite();}
 export async function initializeDatabase() {
   await initializeBaseDatabase();
   if (!connectionString) return;

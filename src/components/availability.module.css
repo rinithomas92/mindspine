@@ -2,6 +2,49 @@
   margin-top: 0;
 }
 
+:global(.availability-modal)[open]:has(> .tabs) {
+  width: min(900px, calc(100vw - 32px));
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+:global(.availability-modal):has(> .tabs) > :global(.modal-top) {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.tabs {
+  flex-shrink: 0;
+  margin: 0 20px 12px;
+}
+
+.content {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.content > :global(.availability-form),
+.content > :global(.availability-list-head),
+.content > :global(.slot-list) {
+  max-width: none;
+}
+
+.content > :global(.care-modal-actions) {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin-bottom: 0;
+  background: var(--surface, #fffdf8);
+}
+
+.content :global(.slot-list),
+.content .editor {
+  max-height: none;
+  overflow: visible;
+}
+
 .confirmation {
   position: fixed;
   inset: 0;
