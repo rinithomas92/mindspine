@@ -364,6 +364,9 @@ export async function renderInvoiceReport(invoice: Invoice, clinic: { address?: 
     { label: 'Service', value: invoice.service }, { label: 'Appointment ID', value: invoice.appointment_id },
     { label: 'Created', value: reportDate(invoice.created_at, true) },
     ...(invoice.payment_reference ? [{ label: 'Payment Reference', value: invoice.payment_reference }] : []),
+    ...(invoice.payment_date ? [{ label: 'Payment Date', value: reportDate(invoice.payment_date) }] : []),
+    ...(invoice.refund_reference ? [{ label: 'Refund Reference', value: invoice.refund_reference }] : []),
+    ...(invoice.refund_date ? [{ label: 'Refund Date', value: reportDate(invoice.refund_date) }] : []),
   ];
   const boxes: ReportTextBox[] = [];
   let page: PDFPage, y = 0;

@@ -3,7 +3,7 @@ import { patientNote } from '@/lib/note-visibility';
 import { noteCareReport, physioCareReport, renderCareReport, renderInvoiceReport } from "@/lib/care-report";
 import { PDFDocument, StandardFonts, rgb, type PDFPage, type PDFFont } from "pdf-lib";
 import { currentUser } from "@/lib/auth";
-import { canAccessPatient, settings } from "@/lib/domain";
+import { canAccessPatient, invoiceScope, settings } from "@/lib/domain";
 import { one, audit } from "@/lib/db";
 import type { ClinicalNote, Invoice } from "@/lib/types";
 export const runtime = "nodejs";
@@ -62,7 +62,7 @@ export async function GET(request: Request) {
     }
     else if (type === "physio") {
         const r=await one<PhysioRecord & { practitioner_logo?: string }>("SELECT r.*,p.name patient,c.name practitioner,c.practitioner_logo FROM physio_records r JOIN users p ON p.id=r.patient_id JOIN users c ON c.id=r.practitioner_id WHERE r.id=?",id);
-        if((user.role==='practitioner'&&user.specialty!=='physiotherapist') || !r || !await canAccessPatient(user,r.patient_id) || (user.role==='patient'&&!r.published)) return Response.json({error:'Report not found.'},{status:404});
+        if((user.role==='practitioner'&&user.specialty!=='physiotherapist') || !r || !await canAccessPatient(user,r.patient_id) || (user.role==='patient' && (!r.published || r.withdrawn || !await one("SELECT id FROM notes WHERE id=? AND patient_id=? AND published=1", r.assessment_id, r.patient_id)))) return Response.json({error:'Report not found.'},{status:404});
         const { bytes } = await renderCareReport(physioCareReport(r), { ...(await settings()), logo: r.practitioner_logo });
         await audit(user.id, "report.downloaded", id);
         return new Response(new Uint8Array(bytes), {
@@ -74,10 +74,9 @@ export async function GET(request: Request) {
         });
     }
     else if (type === "invoice") {
-        const i = await one<Invoice & { practitioner_logo?: string }>("SELECT i.*,p.name patient,a.service,c.practitioner_logo FROM invoices i JOIN users p ON p.id=i.patient_id JOIN appointments a ON a.id=i.appointment_id JOIN users c ON c.id=a.practitioner_id WHERE i.id=?", id);
-        if (!i ||
-            !(user.role === "admin" ||
-                (user.role === "patient" && i.patient_id === user.id) || (user.role === "practitioner" && user.specialty === "physiotherapist" && !!await one("SELECT id FROM appointments WHERE id=? AND practitioner_id=?",i.appointment_id,user.id))))
+        const { filter, args } = invoiceScope(user);
+        const i = await one<Invoice & { practitioner_logo?: string }>(`SELECT i.*,p.name patient,a.service,c.practitioner_logo FROM invoices i JOIN users p ON p.id=i.patient_id JOIN appointments a ON a.id=i.appointment_id JOIN users c ON c.id=a.practitioner_id WHERE i.id=? AND ${filter}`, id, ...args);
+        if (!i)
             return Response.json({ error: "Invoice not found." }, { status: 404 });
         const { bytes } = await renderInvoiceReport(i, { ...(await settings()), logo: i.practitioner_logo });
         await audit(user.id, "report.downloaded", id);

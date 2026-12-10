@@ -23,9 +23,10 @@ type TimelineItem = {
  shared?: boolean;
  printHref?: string;
  recordId?: string;
+ withdrawn?: boolean;
 };
 
-export default function PhysioWorkflow({data, pending, fieldErrors, onSave, onDeleteRecord, onEvaluation, onHistory, onBook, onBilling}: {data: AppData; pending: boolean; fieldErrors?: FieldErrors; onSave: (payload: unknown) => Promise<boolean>; onDeleteRecord: (id: string) => void; onEvaluation: () => void; onHistory: (patient: User) => void; onBook: () => void; onBilling: () => void}) {
+export default function PhysioWorkflow({data, pending, fieldErrors, onSave, onDeleteRecord, onWithdrawRecord, onEvaluation, onHistory, onBook, onBilling}: {data: AppData; pending: boolean; fieldErrors?: FieldErrors; onSave: (payload: unknown) => Promise<boolean>; onDeleteRecord: (id: string) => void; onWithdrawRecord?: (id: string) => void; onEvaluation: () => void; onHistory: (patient: User) => void; onBook: () => void; onBilling: () => void}) {
  const patientView = data.user.role === 'patient';
  const validation = useFieldValidation();
  useValidationEffect(()=>{if(fieldErrors) validation.show(fieldErrors);},[fieldErrors]);
@@ -90,12 +91,13 @@ export default function PhysioWorkflow({data, pending, fieldErrors, onSave, onDe
      clinician: r.practitioner,
      shared: !!r.published,
      printHref: `/api/reports?type=physio&id=${r.id}`,
-     recordId: r.id,
+     recordId: r.practitioner_id === data.user.id ? r.id : undefined,
+     withdrawn: Boolean(r.withdrawn),
     };
    }),
   ];
   return items.sort((a, b) => new Date(b.isoDate).getTime() - new Date(a.isoDate).getTime());
- }, [evaluations, visits, records]);
+ }, [evaluations, visits, records, data.user.id]);
 
  const filteredTimeline = timelineFilter === 'all' ? timeline : timeline.filter(t => t.kind === timelineFilter || (timelineFilter === 'evaluation' && t.kind === 'evaluation'));
 
@@ -240,9 +242,10 @@ export default function PhysioWorkflow({data, pending, fieldErrors, onSave, onDe
      <div className="journey-timeline-body">
       <div className="journey-timeline-title-row"><strong>{item.title}</strong><Badge tone={timelineBadgeTone(item.kind)}>{item.kind === 'evaluation' ? 'Evaluation' : item.kind === 'appointment' ? 'Visit' : physioTitle(item.kind)}</Badge></div>
       <p>{item.summary}</p>
-      <small>{item.clinician}{item.shared !== undefined ? (item.shared ? ' · Shared with patient' : ' · Clinical draft') : ''}</small>
+      <small>{item.clinician}{item.withdrawn ? ' · Withdrawn from patient' : item.shared !== undefined ? (item.shared ? ' · Shared with patient' : ' · Clinical draft') : ''}</small>
       {item.printHref && <a href={item.printHref} target="_blank" rel="noreferrer" className="link-button">Print / PDF</a>}
-      {editable && item.recordId && <button type="button" className="link-button journey-timeline-delete" disabled={pending} onClick={() => { if (window.confirm('Delete this record? This cannot be undone.')) onDeleteRecord(item.recordId!); }}>Delete</button>}
+      {editable && item.recordId && item.shared && onWithdrawRecord && <button type="button" className="link-button journey-timeline-delete" disabled={pending} onClick={() => { if (window.confirm('Withdraw this record from the patient portal?')) onWithdrawRecord(item.recordId!); }}>Withdraw</button>}
+      {editable && item.recordId && !item.withdrawn && !(item.shared && onWithdrawRecord) && <button type="button" className="link-button journey-timeline-delete" disabled={pending} onClick={() => { if (window.confirm('Delete this record? This cannot be undone.')) onDeleteRecord(item.recordId!); }}>Delete</button>}
      </div>
     </li>)}</ol> : <Empty title="No timeline records yet" description="Evaluations, visits and rehabilitation records will appear here as they are added." />}
    <button type="button" className="button secondary journey-view-all" onClick={() => onHistory(patient)}>View all records <ChevronRight size={15} /></button>

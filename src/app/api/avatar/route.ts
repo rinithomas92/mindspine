@@ -1,3 +1,4 @@
+import { readUploadForm, sniffImage, UploadTooLarge } from "@/lib/upload-input";
 import { currentUser } from "@/lib/auth";
 import { run, audit } from "@/lib/db";
 export const runtime = "nodejs";
@@ -16,35 +17,14 @@ function checkOrigin(request: Request) {
     }
 }
 
-function sniffImage(content: Buffer): string | null {
-    if (content.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
-        const tail = content.subarray(-12);
-        const validEnd = tail.subarray(4, 8).toString("ascii") === "IEND" &&
-            tail.subarray(8, 12).equals(Buffer.from([0xae, 0x42, 0x60, 0x82]));
-        return validEnd ? "image/png" : null;
-    }
-    if (content[0] === 255 && content[1] === 216 && content[2] === 255) {
-        return content[content.length - 2] === 255 && content[content.length - 1] === 217
-            ? "image/jpeg"
-            : null;
-    }
-    if (content.subarray(0, 4).toString("ascii") === "RIFF" && content.subarray(8, 12).toString("ascii") === "WEBP") {
-        const declaredSize = content.readUInt32LE(4);
-        return declaredSize + 8 === content.length ? "image/webp" : null;
-    }
-    return null;
-}
-
 export async function POST(request: Request) {
     const user = await currentUser();
     if (!user)
         return Response.json({ error: "Sign in required." }, { status: 401 });
     if (!checkOrigin(request))
         return Response.json({ error: "Invalid origin." }, { status: 403 });
-    if (Number(request.headers.get("content-length")) > MAX_SIZE + 1024)
-        return Response.json({ error: "Choose an image up to 2 MB." }, { status: 413 });
     try {
-        const form = await request.formData();
+        const form = await readUploadForm(request, MAX_SIZE + 16 * 1024);
         const kind = form.get("kind") === "logo" ? "logo" : "avatar";
         if (kind === "logo" && !(user.role === "practitioner" && ["physiotherapist", "psychologist"].includes(user.specialty || "")))
             return Response.json({ error: "Practice logos are available only to practitioners." }, { status: 403 });
@@ -64,7 +44,8 @@ export async function POST(request: Request) {
         await audit(user.id, kind === "logo" ? "profile.logo_updated" : "profile.avatar_updated", user.id);
         return Response.json({ [kind === "logo" ? "logo" : "avatar"]: avatar });
     }
-    catch {
+    catch (error) {
+        if (error instanceof UploadTooLarge) return Response.json({ error: "Choose an image up to 2 MB." }, { status: 413 });
         return Response.json({ error: "Unable to upload this image." }, { status: 400 });
     }
 }

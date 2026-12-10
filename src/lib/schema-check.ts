@@ -21,6 +21,13 @@ const requiredColumns: Record<string, string[]> = Object.fromEntries(Object.entr
   service_catalogs: 'practitioner_id',
 }).map(([table, columns]) => [table, columns.split(' ')]));
 
+if (process.env.MINDSPINE_CLINICAL_MODE === "true") {
+  requiredColumns.files.push('published');
+  requiredColumns.physio_records.push('withdrawn');
+  requiredColumns.invoices.push('payment_date', 'refund_date', 'refund_reference');
+  requiredColumns.clinical_revisions = ['id', 'record_id', 'actor_id', 'snapshot', 'created_at'];
+}
+
 export async function verifyDatabaseSchema() {
   const postgres = !!process.env.DATABASE_URL;
   const columns = postgres

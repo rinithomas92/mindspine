@@ -55,6 +55,9 @@ export type Invoice = {
     amount: number;
     status: "unpaid" | "paid" | "refunded" | "void";
     payment_reference: string;
+    payment_date?: string;
+    refund_date?: string;
+    refund_reference?: string;
     created_at: string;
 };
 export type Notification = {
@@ -74,6 +77,8 @@ export type Slot = {
     booked: number;
 };
 export type FileRecord = {
+    published?: number;
+    uploader_id?: string;
     id: string;
     patient_id: string;
     name: string;
