@@ -29,7 +29,7 @@ import {
   Camera,
   type LucideIcon,
 } from "lucide-react";
-import { authenticate } from "@/app/actions";
+import { authenticate, claimClinicAccess } from "@/app/actions";
 import { authInput } from "@/lib/auth-input";
 import Brand from "./brand";
 
@@ -101,11 +101,13 @@ const workspaceConfig = {
   },
 } as const;
 
-export default function Login() {
+export default function Login({ clinical, demo }: { clinical: boolean; demo?: { email: string; password: string } }) {
   const [portal, setPortal] = useState<Workspace>("patient");
   const portalLabel = portals.find((p) => p.id === portal)?.label ?? "Patient";
+  const [code, setCode] = useState("");
   const staffPortal = portal !== "patient";
   const [register, setRegister] = useState(false);
+  const [codeMode, setCodeMode] = useState(false);
   const [error, setError] = useState("");
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
@@ -122,6 +124,19 @@ export default function Login() {
 
   function submit() {
     setError("");
+    if ((clinical && register) || codeMode) {
+      start(async () => {
+        try {
+          const result = await claimClinicAccess({ email, password, code });
+          if (result.ok) router.refresh();
+          else if (result.fieldErrors) validation.show(result.fieldErrors);
+          else setError(result.message);
+        } catch {
+          setError("We couldn’t connect. Please try again.");
+        }
+      });
+      return;
+    }
     const input = authInput.safeParse({ email, password, name, register, portal });
     if (!input.success) {
       const fields = collectFieldErrors(input.error.issues);
@@ -151,10 +166,15 @@ export default function Login() {
   function switchMode() {
     setPortal("patient");
     setRegister(!register);
+    setCodeMode(false);
+    setCode("");
     setError("");
     setPassword("");
     setVisible(false);
     setHelp(false);
+  }
+  function useClinicCode() {
+    setPortal("patient"); setRegister(false); setCodeMode(true); setCode(""); setPassword(""); setError("");
   }
 
   function selectPortal(id: Workspace) {
@@ -166,9 +186,10 @@ export default function Login() {
   }
 
   function fillDemo() {
+    if (!demo) return;
     setPortal("physiotherapist");
-    setEmail("physio@mindspine.local");
-    setPassword("PhysioDemo!2026");
+    setEmail(demo.email);
+    setPassword(demo.password);
     setVisible(false);
     setError("");
     setHelp(false);
@@ -212,19 +233,19 @@ export default function Login() {
 
       <section className="ms-access" aria-labelledby="sign-in-title">
         <div className="ms-access-top">
-          {register ? (
-            <button type="button" className="ms-back-signin" onClick={switchMode} disabled={pending}><ArrowRight size={17} /> Back to Sign In</button>
+          {register || codeMode ? (
+            <button type="button" className="ms-back-signin" onClick={codeMode ? () => setCodeMode(false) : switchMode} disabled={pending}><ArrowRight size={17} /> Back to Sign In</button>
           ) : (
             <span><ShieldCheck size={15} /> Your Personal Care Workspace</span>
           )}
         </div>
         <div className="ms-form-shell">
           <div className="ms-welcome-icon"><HeartPulse size={25} strokeWidth={1.7} /></div>
-          <p className="ms-form-eyebrow">{register ? "LET’S GET YOU STARTED" : "WELCOME BACK"}</p>
-          <h2 id="sign-in-title">{register ? "Your Care Starts Here." : workspace.signInTitle}</h2>
-          <p className="ms-form-intro">{register ? "Create a patient account. Already registered? Use your existing password, and we’ll sign you in." : workspace.signInDescription}</p>
+          <p className="ms-form-eyebrow">{register || codeMode ? "LET’S GET YOU STARTED" : "WELCOME BACK"}</p>
+          <h2 id="sign-in-title">{codeMode ? "Verify clinic access" : register ? (clinical ? "Set up or recover access" : "Your Care Starts Here.") : workspace.signInTitle}</h2>
+          <p className="ms-form-intro">{codeMode ? "Enter the single-use code given to you after clinic identity verification. You’ll set a new password before viewing your records." : register ? (clinical ? "Enter the code given to you by your clinic and choose your own password." : "Create a patient account. Already registered? Use your existing password, and we’ll sign you in.") : workspace.signInDescription}</p>
 
-          {!register && (
+          {!register && !codeMode && (
             <fieldset className="login-portals" disabled={pending} role="radiogroup" aria-label="Choose Your Workspace">
               <legend>Choose Your Workspace</legend>
               <div>
@@ -246,7 +267,7 @@ export default function Login() {
 
           <form ref={validation.form} noValidate onSubmit={(event) => { event.preventDefault(); if(!pending) submit(); }} className="ms-auth-form" aria-busy={pending}>
             <fieldset disabled={pending}>
-              {register && (
+              {register && !clinical && (
                 <>
                   <div className="ms-profile-picture">
                     <label className="ms-profile-picture-control" htmlFor="auth-profile-picture">
@@ -270,24 +291,29 @@ export default function Login() {
                 </>
               )}
               <div className="ms-field">
-                <label htmlFor="auth-email">{register ? "Email Address" : "Email or phone number"}</label>
-                <div className="ms-input-wrap"><Mail size={18} /><input {...validation.props('email')} id="auth-email" name="email" type={register ? "email" : "text"} autoComplete="username" placeholder="you@example.com" required maxLength={200} value={email} onChange={(e) => { setEmail(e.target.value); setError(""); }} /></div>
+                <label htmlFor="auth-email">{register && !clinical ? "Email Address" : "Email or phone number"}</label>
+                <div className="ms-input-wrap"><Mail size={18} /><input {...validation.props('email')} id="auth-email" name="email" type={register && !clinical ? "email" : "text"} autoComplete="username" placeholder="you@example.com" required maxLength={200} value={email} onChange={(e) => { setEmail(e.target.value); setError(""); }} /></div>
                 {validation.error('email')}
               </div>
-              <div className="ms-field">
+              {(clinical && register || codeMode) && <div className="ms-field">
+                <label htmlFor="auth-code">Clinic access code</label>
+                <div className="ms-input-wrap"><ShieldCheck size={18}/><input {...validation.props("code")} id="auth-code" autoComplete="one-time-code" value={code} onChange={e => setCode(e.target.value)} required maxLength={32}/></div>
+                {validation.error("code")}
+              </div>}
+              {!codeMode && <div className="ms-field">
                 <div className="ms-label-row"><label htmlFor="auth-password">Password</label>{!register && <button type="button" className="ms-text-button" aria-expanded={help} aria-controls="account-help" onClick={() => setHelp(!help)}>Need Help Signing In?</button>}</div>
-                <div className="ms-input-wrap"><LockKeyhole size={18} /><input {...validation.props('password')} id="auth-password" name="password" type={visible ? "text" : "password"} autoComplete={register ? "new-password" : "current-password"} placeholder={register ? "Create a password" : "Enter your password"} required minLength={register ? 8 : 1} maxLength={15} value={password} onChange={(e) => { setPassword(e.target.value); setError(""); }} onKeyUp={(e) => setCapsLock(e.getModifierState("CapsLock"))} onBlur={() => setCapsLock(false)} aria-describedby={validation.props('password')['aria-describedby'] ?? (register ? 'password-guidance' : undefined)} /><button type="button" className="ms-password-toggle" aria-label={visible ? "Hide password" : "Show password"} aria-pressed={visible} onClick={() => setVisible(!visible)}>{visible ? <EyeOff size={18} /> : <Eye size={18} />}</button></div>
+                <div className="ms-input-wrap"><LockKeyhole size={18} /><input {...validation.props('password')} id="auth-password" name="password" type={visible ? "text" : "password"} autoComplete={register ? "new-password" : "current-password"} placeholder={register ? "Create a password" : "Enter your password"} required minLength={register ? 8 : 1} maxLength={128} value={password} onChange={(e) => { setPassword(e.target.value); setError(""); }} onKeyUp={(e) => setCapsLock(e.getModifierState("CapsLock"))} onBlur={() => setCapsLock(false)} aria-describedby={validation.props('password')['aria-describedby'] ?? (register ? 'password-guidance' : undefined)} /><button type="button" className="ms-password-toggle" aria-label={visible ? "Hide password" : "Show password"} aria-pressed={visible} onClick={() => setVisible(!visible)}>{visible ? <EyeOff size={18} /> : <Eye size={18} />}</button></div>
                 {validation.error('password')}
-                {register && <p className="ms-field-hint" id="password-guidance">Use at least 8 characters, including letters and numbers.</p>}
+                {register && <p className="ms-field-hint" id="password-guidance">{clinical ? "Use at least 12 characters." : "Use at least 8 characters, including letters and numbers."}</p>}
                 {capsLock && <p className="ms-field-hint" role="status">Caps Lock is on.</p>}
-              </div>
-              {help && <div className="ms-help-box" id="account-help"><CircleHelp size={18} /><p>Forgot your password? Contact your clinic administrator to reset it. Use the email address registered with your clinic.</p></div>}
+              </div>}
+              {help && <div className="ms-help-box" id="account-help"><CircleHelp size={18} /><p>Forgot your password? Contact your clinic administrator for help. Use the email or phone number registered with your clinic.</p></div>}
               {error && <div className="ms-auth-error" role="alert"><AlertCircle size={18} /><div><span>{error}</span></div></div>}
-              <button className="ms-sign-in" disabled={pending}>{pending ? <><LoaderCircle size={18} className="ms-spinner" />{register ? "Creating your account…" : "Signing you in…"}</> : <>{register ? "Create Account" : "Sign In"}<ArrowRight size={18} /></>}</button>
+              <button className="ms-sign-in" disabled={pending}>{pending ? <><LoaderCircle size={18} className="ms-spinner" />{codeMode ? "Verifying…" : register ? (clinical ? "Setting up access…" : "Creating your account…") : "Signing you in…"}</> : <>{codeMode ? "Verify Code" : register ? (clinical ? "Set Password and Sign In" : "Create Account") : "Sign In"}<ArrowRight size={18} /></>}</button>
             </fieldset>
           </form>
 
-          {!register && (
+          {!register && !codeMode && demo && (
             <button type="button" className="physio-demo-access" disabled={pending} onClick={fillDemo}>
               <MonitorPlay size={20} className="demo-card-icon" aria-hidden="true" />
               <span className="demo-card-copy">
@@ -298,11 +324,14 @@ export default function Login() {
           )}
 
           {register && <div className="ms-register-divider"><span />OR<span /></div>}
-          {staffPortal ? (
+          {clinical ? (
+            <p className="ms-switch">{register ? "Already have access?" : "Have a clinic access code?"} <button type="button" onClick={switchMode} disabled={pending}>{register ? "Sign In" : "Use a Clinic Code"}<ArrowRight size={13}/></button></p>
+          ) : codeMode ? null : staffPortal ? (
             <p className="ms-switch">Need a staff account? Ask your clinic administrator to add you<br />with the correct specialty.</p>
           ) : (
             <p className="ms-switch">{register ? "Already part of MindSpine?" : "New to MindSpine?"} <button type="button" onClick={switchMode} disabled={pending}>{register ? "Sign In" : "Create an Account"}<ArrowRight size={13} /></button></p>
           )}
+          {!clinical && !register && !codeMode && !staffPortal && <p className="ms-switch">Have a clinic access code? <button type="button" onClick={useClinicCode} disabled={pending}>Use a Clinic Code<ArrowRight size={13}/></button></p>}
         </div>
         <footer className="ms-access-footer"><ShieldCheck size={14} /> Care for your well-being. Respect for your privacy.</footer>
       </section>

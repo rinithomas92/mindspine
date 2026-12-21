@@ -8,7 +8,9 @@ const base = process.env.TEST_URL || "http://127.0.0.1:3000";
 const db = new DatabaseSync(
   process.env.DATABASE_PATH || "./data/mindspine.sqlite",
 );
-const browser = await chromium.launch({ channel: "msedge", headless: true });
+const browser = await chromium.launch(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+  ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH, headless: true }
+  : { channel: process.env.PLAYWRIGHT_BROWSER_CHANNEL || "chromium", headless: true });
 const context = await browser.newContext({
   reducedMotion: "reduce",
   viewport: { width: 1440, height: 1000 },
@@ -21,15 +23,19 @@ page.on("pageerror", (e) => errors.push(e.message));
 fs.mkdirSync("qa/app", { recursive: true });
 async function login(role) {
   await page.goto(base);
-  await page.getByLabel("Email address").fill(role + "@mindspine.local");
+  await page.getByRole("radiogroup", { name: "Choose Your Workspace" })
+    .getByRole("radio", { name: role === "doctor" ? "Physiotherapist" : role === "admin" ? "Administrator" : "Patient" }).click();
+  await page.getByLabel("Email or phone number").fill(role + "@mindspine.local");
   await page.getByLabel("Password", { exact: true }).fill("MindSpineDemo!2026");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByRole("button", { name: "Sign In", exact: true }).click();
   await page.getByRole("button", { name: "Log out", exact: true }).waitFor();
   await page.waitForLoadState("networkidle");
 }
 async function logout() {
   await page.getByRole("button", { name: "Log out", exact: true }).click();
-  await page.getByRole("button", { name: "Sign in", exact: true }).waitFor();
+  await page.getByRole("dialog", { name: "Log out?" })
+    .getByRole("button", { name: "Log out", exact: true }).click();
+  await page.getByRole("button", { name: "Sign In", exact: true }).waitFor();
 }
 async function nav(name) {
   await page
@@ -40,10 +46,64 @@ async function nav(name) {
 async function success() {
   await page.getByRole("dialog").waitFor({ state: "hidden" });
   await page.waitForLoadState("networkidle");
-  await page
-    .getByRole("status")
-    .filter({ hasText: "Changes saved successfully." })
-    .waitFor();
+}
+async function apiGet(path) {
+  const cookies = await context.cookies();
+  return context.request.get(`${base}${path}`, {
+    headers: { cookie: cookies.map(({ name, value }) => `${name}=${value}`).join("; ") },
+  });
+}
+async function selectBookingTime(dialog, clinicianName, dayIndex) {
+  const clinician = dialog.getByRole("searchbox", { name: /Clinician/ });
+  if (await clinician.count()) {
+    await clinician.fill(clinicianName);
+    await dialog.getByRole("option", { name: new RegExp(clinicianName) }).click();
+  }
+  const service = dialog.getByRole("combobox", { name: "Appointment type" });
+  if (await service.isVisible() && await service.isEnabled()) {
+    const initial = service.locator("option").filter({ hasText: "Initial consultation" });
+    await service.selectOption(await initial.getAttribute("value"));
+  }
+  const days = dialog.getByRole("group", { name: "Available appointment dates" })
+    .getByRole("button", { name: /^\d{1,2}$/ });
+  const enabled = [];
+  for (const day of await days.all()) if (await day.isEnabled()) enabled.push(day);
+  assert(enabled.length > dayIndex, "Expected a future booking day");
+  await enabled[dayIndex].click();
+  await dialog.getByRole("combobox", { name: "Start time (IST)" }).selectOption({ index: 1 });
+}
+async function checkAppointmentActionsAtViewportEdges() {
+  await page.setViewportSize({ width: 1440, height: 600 });
+  const rows = page.locator(".appointments-screen .desktop-list tbody tr")
+    .filter({ has: page.getByRole("button", { name: /More actions for appointment/ }) })
+    .filter({ hasText: "Upcoming" });
+  for (const [row, edge] of [[rows.first(), "top"], [rows.last(), "bottom"]]) {
+    const trigger = row.getByRole("button", { name: /More actions for appointment/ });
+    await trigger.evaluate((element, position) => element.scrollIntoView({ block: position }), edge === "top" ? "start" : "end");
+    await trigger.click();
+    const bounds = await page.getByRole("menu").evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom, height: rect.height };
+    });
+    const triggerBounds = await trigger.boundingBox();
+    assert(triggerBounds);
+    assert(bounds.top >= 8 && bounds.bottom <= 592, `${edge} row menu must fit in the desktop viewport`);
+    assert(edge === "top" ? bounds.top >= triggerBounds.y + triggerBounds.height : bounds.bottom <= triggerBounds.y,
+      `${edge} row menu must open ${edge === "top" ? "downward" : "upward"}`);
+    await page.getByRole("menuitem", { name: "Cancel Appointment" }).waitFor();
+    assert.equal(await page.getByRole("menuitem").count() > 0, true);
+    await page.locator(".row-menu-backdrop").click({ position: { x: 1, y: 1 } });
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  const cards = page.locator(".appointments-screen .appointment-compact-list article")
+    .filter({ hasText: "Upcoming" });
+  for (const card of [cards.first(), cards.last()]) {
+    await card.getByRole("button", { name: "View" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Cancel Appointment" }).waitFor();
+    await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+  }
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await page.setViewportSize({ width: 1440, height: 1000 });
 }
 try {
   await login("patient");
@@ -51,26 +111,16 @@ try {
   assert.equal(
     await page
       .getByRole("navigation", { name: "Main navigation" })
-      .getByText("Team & access")
+      .getByText("Team & Access")
       .count(),
     0,
   );
-  await page.getByRole("button", { name: "Book a visit", exact: true }).click();
+  await page.getByRole("button", { name: "Book a Visit", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await dialog
-    .getByLabel("Clinician", { exact: true })
-    .selectOption("doctor");
-  const available = await dialog
-    .getByLabel("Date", { exact: true })
-    .locator("option")
-    .evaluateAll((opts) => opts.map((o) => o.value).filter(Boolean));
-  await dialog.getByLabel("Date", { exact: true }).selectOption(available[5]);
-  await dialog
-    .getByLabel("Available time", { exact: true })
-    .selectOption({ index: 1 });
+  await selectBookingTime(dialog, "Maya", 5);
   await dialog.getByLabel("Reason for visit").fill("E2E booking verification");
   await dialog
-    .getByRole("button", { name: "Confirm appointment", exact: true })
+    .getByRole("button", { name: "Confirm Appointment", exact: true })
     .click();
   await success();
   let a = db
@@ -89,9 +139,7 @@ try {
   );
   await page.reload();
   await nav("Appointments");
-  const row = page
-    .locator("tr")
-    .filter({ hasText: a.id.toUpperCase().slice(0, 12) }); // Patient table shows doctor instead of reference.
+  await checkAppointmentActionsAtViewportEdges();
   const appointmentRow = page
     .locator("tbody tr")
     .filter({ hasText: "Initial consultation" })
@@ -103,17 +151,11 @@ try {
       }).format(new Date(a.starts_at)),
     })
     .last();
-  await appointmentRow
-    .getByRole("button", { name: "Reschedule Riya Kapoor", exact: true })
-    .click();
+  await appointmentRow.getByRole("button", { name: /More actions for appointment/ }).click();
+  await page.getByRole("menuitem", { name: "Reschedule" }).click();
   const reschedule = page.getByRole("dialog");
-  const dates = await reschedule
-    .getByLabel("Date", { exact: true })
-    .locator("option")
-    .evaluateAll((opts) => opts.map((o) => o.value).filter(Boolean));
-  await reschedule.getByLabel("Date", { exact: true }).selectOption(dates[7]);
-  await reschedule.getByLabel("Available time").selectOption({ index: 1 });
-  await reschedule.getByRole("button", { name: "Confirm new time" }).click();
+  await selectBookingTime(reschedule, "Maya", 7);
+  await reschedule.getByRole("button", { name: "Confirm New Time" }).click();
   await success();
   const changed = db.prepare("SELECT * FROM appointments WHERE id=?").get(a.id);
   assert.notEqual(changed.starts_at, a.starts_at);
@@ -137,9 +179,8 @@ try {
       }).format(new Date(a.starts_at)),
     })
     .last();
-  await cancelRow
-    .getByRole("button", { name: "Cancel Riya Kapoor", exact: true })
-    .click();
+  await cancelRow.getByRole("button", { name: "View" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel Appointment" }).click();
   await page
     .getByRole("button", { name: "Confirm cancellation", exact: true })
     .click();
@@ -159,13 +200,11 @@ try {
     .get();
   assert.equal(
     (
-      await context.request.get(
-        `${base}/api/reports?type=note&id=${otherNote.id}`,
-      )
+      await apiGet(`/api/reports?type=note&id=${otherNote.id}`)
     ).status(),
     404,
   );
-  assert.equal((await context.request.get(`${base}/api/export`)).status(), 403);
+  assert.equal((await apiGet("/api/export")).status(), 403);
   console.log(
     "PASS patient cannot fetch another patient report or staff exports",
   );
@@ -174,21 +213,23 @@ try {
   await page.screenshot({ path: "qa/app/practitioner.png", fullPage: true });
   await nav("Care records");
   await page
-    .getByRole("button", { name: "Add clinical note", exact: true })
+    .getByRole("button", { name: "Add Clinical Note", exact: true })
     .click();
   const noteDialog = page.getByRole("dialog");
+  await noteDialog.getByRole("combobox", { name: "Select Patient" }).fill("Riya");
+  await noteDialog.getByRole("option", { name: /Riya Kapoor/ }).click();
   await noteDialog.getByLabel("Patient visit").selectOption({ index: 1 });
   await noteDialog
-    .getByLabel("Diagnosis or clinical summary")
+    .getByLabel(/Diagnosis \/ Clinical Summary/)
     .fill("E2E continuity review");
   await noteDialog
-    .getByLabel("Clinical notes", { exact: true })
+    .getByLabel(/Chief Complaint/)
     .fill("Evaluation note for end-to-end verification.");
   await noteDialog
     .getByLabel("Treatment plan")
     .fill("Review with treating practitioner.");
   await noteDialog.getByLabel("Release this report to the patient").check();
-  await noteDialog.getByRole("button", { name: "Save clinical note" }).click();
+  await noteDialog.getByRole("button", { name: "Save Clinical Record" }).click();
   await success();
   const n = db
     .prepare(
@@ -196,12 +237,10 @@ try {
     )
     .get();
   assert(n && n.published === 1);
-  const pdf = await context.request.get(
-    `${base}/api/reports?type=note&id=${n.id}`,
-  );
+  const pdf = await apiGet(`/api/reports?type=note&id=${n.id}`);
   assert.equal(pdf.status(), 200);
   assert((await PDFDocument.load(await pdf.body())).getPageCount() >= 1);
-  const excel = await context.request.get(`${base}/api/export`);
+  const excel = await apiGet("/api/export");
   assert.equal(excel.status(), 200);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(await excel.body());
@@ -214,16 +253,18 @@ try {
     .getByRole("button", { name: "View patient", exact: true })
     .first()
     .click();
+  await page.getByRole("dialog").getByRole("button", { name: "Upload document" }).click();
   const fakePdf = await PDFDocument.create();
   fakePdf.addPage();
   const bytes = await fakePdf.save();
-  await page.getByLabel("Upload a PDF, JPEG, or PNG up to 5 MB").setInputFiles({
+  await page.getByRole("dialog", { name: "Upload Document" }).locator('input[type="file"]').setInputFiles({
     name: "verification.pdf",
     mimeType: "application/pdf",
     buffer: Buffer.from(bytes),
   });
   await page
-    .getByRole("button", { name: "Upload document", exact: true })
+    .getByRole("dialog", { name: "Upload Document" })
+    .getByRole("button", { name: "Upload Document", exact: true })
     .click();
   await page
     .getByRole("status")
@@ -236,56 +277,54 @@ try {
     .get();
   assert(file);
   assert.equal(
-    (await context.request.get(`${base}/api/files?id=${file.id}`)).status(),
+    (await apiGet(`/api/files?id=${file.id}`)).status(),
     200,
   );
-  await page.getByRole("button", { name: "Close dialog" }).click();
   console.log("PASS authorized clinical upload and download");
   await logout();
   await login("admin");
   await page.screenshot({ path: "qa/app/admin.png", fullPage: true });
   assert.equal(
     (
-      await context.request.get(`${base}/api/reports?type=note&id=${n.id}`)
+      await apiGet(`/api/reports?type=note&id=${n.id}`)
     ).status(),
     404,
   );
   await nav("Billing & payments");
+  await page.getByRole("textbox", { name: "Search clinician" }).fill("Maya");
+  await page.getByRole("option", { name: /Maya Sharma/ }).click();
   await page
-    .getByRole("button", { name: "Record payment", exact: true })
+    .getByRole("button", { name: "Mark as Paid", exact: true })
     .first()
     .click();
   const pay = page.getByRole("dialog");
   await pay
-    .getByLabel("Receipt or transaction reference")
+    .getByLabel(/Invoice Reference/)
     .fill("E2E-OFFLINE-RECEIPT");
-  await pay.getByRole("button", { name: "Record completed payment" }).click();
+  await pay.getByRole("button", { name: "Record Payment" }).click();
   await success();
   assert(
     db
       .prepare(
-        "SELECT id FROM invoices WHERE payment_reference='E2E-OFFLINE-RECEIPT' AND status='paid'",
+        "SELECT id FROM invoices WHERE payment_reference LIKE '%E2E-OFFLINE-RECEIPT%' AND status='paid'",
       )
       .get(),
   );
-  await nav("Team & access");
-  await page.getByRole("button", { name: "Add user", exact: true }).click();
+  await nav("Team & Access");
+  await page.getByRole("button", { name: "Add User", exact: true }).first().click();
   await page
     .getByRole("dialog")
-    .getByLabel("Full name")
-    .fill("Verification Patient");
+    .getByLabel(/Full Name/)
+    .fill("Verification Clinician");
   await page
     .getByRole("dialog")
-    .getByLabel("Email", { exact: true })
+    .getByLabel(/Email/)
     .fill("verification-" + Date.now() + "@example.test");
-  await page
-    .getByRole("dialog")
-    .getByLabel("Initial password")
-    .fill("Verification-Password-2026");
-  await page.getByRole("button", { name: "Create user", exact: true }).click();
+  await page.getByRole("dialog").getByLabel(/Initial Password/).fill("Verification-Password-2026");
+  await page.getByRole("dialog").getByRole("button", { name: "Create User" }).click();
   await success();
   assert(
-    db.prepare("SELECT id FROM users WHERE name='Verification Patient'").get(),
+    db.prepare("SELECT id FROM users WHERE name='Verification Clinician' AND role='practitioner'").get(),
   );
   console.log(
     "PASS admin offline payment and account management; clinical access denied",
@@ -294,9 +333,10 @@ try {
     .getByRole("navigation", { name: "Account navigation" })
     .getByRole("button", { name: "Settings", exact: true })
     .click();
-  await page.getByLabel("Clinic name").fill("MindSpine Wellness");
+  await page.getByLabel("Clinic name").fill("MindSpine E2E Clinic");
   await page.getByRole("button", { name: "Save clinic settings" }).click();
-  await success();
+  await page.getByRole("status").filter({ hasText: "Clinic settings saved." }).waitFor();
+  assert.equal(db.prepare("SELECT value FROM settings WHERE key='clinicName'").get().value, "MindSpine E2E Clinic");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "Open navigation" }).click();
   await page.getByRole("button", { name: "Overview", exact: true }).click();

@@ -1,7 +1,7 @@
 import {z} from 'zod';
 import {phoneInput} from './phone';
 
-export const initialPassword = z.string().min(8, 'Use at least 8 characters, including letters and numbers.').max(15, 'Password must be 15 characters or fewer.').regex(/^(?=.*[A-Za-z])(?=.*\d)/, 'Use at least 8 characters, including letters and numbers.');
+export const initialPassword = z.string().min(8, 'Use at least 8 characters, including letters and numbers.').max(128, 'Password must be 128 characters or fewer.').regex(/^(?=.*[A-Za-z])(?=.*\d)/, 'Use at least 8 characters, including letters and numbers.');
 export const clinicalPatientInput = z.object({
     name:z.string().trim().min(1,'Enter the patient’s name.').max(200),
     email:z.union([z.string().trim().pipe(z.email()).transform(value=>value.toLowerCase()),z.literal('')]).default(''),

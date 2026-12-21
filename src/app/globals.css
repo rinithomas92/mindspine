@@ -1597,14 +1597,18 @@ img.avatar {
   margin-top: 18px;
 }
 .toast {
-  position: relative;
+  position: fixed;
+  top: 82px;
+  right: 24px;
+  z-index: 1000;
+  width: min(380px, calc(100vw - 48px));
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 12px 16px;
   border-radius: 9px;
-  margin-bottom: 20px;
+  margin-bottom: 0;
   font-size: 12px;
   border: 1px solid;
 }
@@ -7835,42 +7839,6 @@ nav button {
   }
 }
 
-/* Responsive modal screen normalization */
-.appointment-modal {
-  width: min(1040px, calc(100vw - 32px));
-}
-
-.appointment-modal .appointment-form {
-  max-width: none;
-  display: grid !important;
-  grid-template-columns: minmax(300px, .9fr) minmax(360px, 1.1fr);
-  gap: 16px 18px !important;
-}
-
-.appointment-modal .appointment-form > label,
-.appointment-modal .appointment-form > .calendar-field {
-  min-width: 0;
-}
-
-.appointment-modal .calendar-field,
-.appointment-modal .availability-calendar,
-.appointment-modal .form-note,
-.appointment-modal .care-modal-actions {
-  grid-column: 2;
-}
-
-.appointment-modal .appointment-form > label:nth-of-type(1),
-.appointment-modal .appointment-form > label:nth-of-type(2),
-.appointment-modal .appointment-form > label:nth-of-type(3),
-.appointment-modal .appointment-form > label:nth-of-type(4) {
-  grid-column: 1;
-}
-
-.appointment-modal .form-note,
-.appointment-modal .care-modal-actions {
-  grid-column: 1 / -1;
-}
-
 .patient-create-modal .patient-create-form {
   max-width: 720px;
   margin-inline: auto;
@@ -7883,36 +7851,15 @@ nav button {
 }
 
 @media (max-width: 1180px) {
-  .appointment-modal {
-    width: min(900px, calc(100vw - 28px));
-  }
-
-  .appointment-modal .appointment-form {
-    grid-template-columns: minmax(280px, .92fr) minmax(320px, 1.08fr);
-    gap: 14px !important;
-  }
-
   .availability-days button {
     font-size: 12.5px;
   }
 }
 
 @media (max-width: 900px) {
-  .appointment-modal,
   .patient-create-modal,
   .availability-modal {
     width: min(720px, calc(100vw - 24px));
-  }
-
-  .appointment-modal .appointment-form {
-    grid-template-columns: 1fr;
-  }
-
-  .appointment-modal .appointment-form > label,
-  .appointment-modal .appointment-form > .calendar-field,
-  .appointment-modal .form-note,
-  .appointment-modal .care-modal-actions {
-    grid-column: 1;
   }
 
   .care-modal .modal-top {
@@ -7931,7 +7878,6 @@ nav button {
 }
 
 @media (max-width: 640px) {
-  .appointment-modal,
   .patient-create-modal,
   .availability-modal,
   .care-modal {
@@ -8158,149 +8104,13 @@ nav button {
   background: #dfe5df;
 }
 
-.appointment-modal .appointment-form {
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-  padding: 0 22px 22px;
-}
-
-.appointment-modal .appointment-form > label,
-.appointment-modal .patient-combobox,
-.appointment-modal .calendar-field,
-.appointment-modal .time-slot-field {
-  padding: 20px;
-  border: 1px solid rgba(224, 230, 222, .92);
-  border-radius: 14px;
-  background: rgba(255,255,255,.92);
-  box-shadow: 0 10px 28px rgba(26,43,32,.045);
-}
-
-.appointment-modal .appointment-form > label:not(:first-of-type) {
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-.appointment-modal .patient-combobox {
-  align-self: start;
-}
-
-.appointment-modal .patient-options:empty {
-  display: none;
-}
-
-.appointment-modal .patient-options {
-  max-height: 180px;
-  overflow: auto;
-}
-
-.appointment-modal .calendar-field,
-.appointment-modal .time-slot-field {
-  grid-column: 2;
-}
-
-.appointment-modal .time-slot-field {
-  margin-top: 0;
-}
-
-.availability-calendar-head::after {
-  content: "";
-}
 
 .availability-calendar-head strong {
   font-size: 19px;
 }
 
-.availability-days button {
-  min-height: 44px;
-}
 
-.availability-calendar::after {
-  content: "";
-  display: block;
-  height: 1px;
-  margin: 14px 0 0;
-  background: #e7ece7;
-}
 
-.time-slot-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 12px;
-  margin-bottom: 12px;
-}
-
-.time-slot-head strong {
-  font-size: 18px;
-  color: #102536;
-}
-
-.time-slot-head span {
-  font-size: 13px;
-  color: #617388;
-}
-
-.time-slot-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.time-slot-grid button {
-  min-height: 42px;
-  border-radius: 10px;
-  border: 1px solid #d7e0dc;
-  background: #fff;
-  color: #1f3348;
-  font-size: 14px;
-  font-weight: 800;
-}
-
-.time-slot-grid button:hover {
-  border-color: #8dbba8;
-  background: #f3faf3;
-}
-
-.time-slot-grid button.selected {
-  background: #00784e;
-  border-color: #006347;
-  color: #fff;
-  box-shadow: 0 10px 22px rgba(0, 120, 78, .2);
-}
-
-.time-slot-grid p,
-.availability-helper {
-  margin: 0;
-  color: #596d80;
-  font-size: 13px;
-  font-weight: 550;
-}
-
-.availability-helper {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px solid #e7ece7;
-}
-
-.appointment-modal .form-note {
-  grid-column: 1 / -1;
-  display: block;
-  margin-top: 0;
-}
-
-@media (max-width: 1180px) {
-  .appointment-modal .appointment-form {
-    padding-inline: 18px;
-  }
-
-  .time-slot-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
 
 @media (max-width: 900px) {
   .appointment-steps {
@@ -8312,11 +8122,6 @@ nav button {
 
   .appointment-steps i {
     display: none;
-  }
-
-  .appointment-modal .calendar-field,
-  .appointment-modal .time-slot-field {
-    grid-column: 1;
   }
 }
 
@@ -8331,29 +8136,10 @@ nav button {
     width: 28px;
     height: 28px;
   }
-
-  .appointment-modal .appointment-form {
-    padding-inline: 12px;
-  }
-
-  .appointment-modal .appointment-form > label,
-  .appointment-modal .patient-combobox,
-  .appointment-modal .calendar-field,
-  .appointment-modal .time-slot-field {
-    padding: 14px;
-  }
-
-  .time-slot-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 /* Laptop appointment modal density fix */
 @media (min-width: 901px) {
-  .appointment-modal {
-    width: min(980px, calc(100vw - 56px));
-  }
-
   .appointment-modal .modal-top {
     padding: 24px 38px 8px;
   }
@@ -8372,65 +8158,6 @@ nav button {
   .appointment-steps {
     padding: 0 24px 12px;
     gap: 12px;
-  }
-
-  .appointment-modal .appointment-form {
-    grid-template-columns: minmax(320px, 430px) minmax(390px, 1fr);
-    align-items: start;
-    gap: 16px 18px !important;
-    padding: 0 20px 20px;
-  }
-
-  .appointment-modal .patient-combobox,
-  .appointment-modal .appointment-form > label,
-  .appointment-modal .calendar-field,
-  .appointment-modal .time-slot-field {
-    padding: 16px 18px;
-  }
-
-  .appointment-modal .patient-combobox,
-  .appointment-modal .appointment-form > label,
-  .appointment-modal .appointment-form > label:nth-of-type(1),
-  .appointment-modal .appointment-form > label:nth-of-type(2),
-  .appointment-modal .appointment-form > label:nth-of-type(3),
-  .appointment-modal .appointment-form > label:nth-of-type(4) {
-    grid-column: 1;
-  }
-
-  .appointment-modal .calendar-field,
-  .appointment-modal .time-slot-field {
-    grid-column: 2;
-  }
-
-  .appointment-modal .calendar-field {
-    grid-row: 1 / span 4;
-  }
-
-  .appointment-modal .time-slot-field {
-    grid-row: 5;
-  }
-
-  .appointment-modal .form-note,
-  .appointment-modal .care-modal-actions {
-    grid-column: 1 / -1;
-  }
-
-  .appointment-modal .availability-calendar {
-    padding: 12px;
-  }
-
-  .appointment-modal .availability-weekdays,
-  .appointment-modal .availability-days {
-    gap: 5px;
-  }
-
-  .appointment-modal .availability-days button {
-    min-height: 38px;
-    font-size: 12px;
-  }
-
-  .appointment-modal textarea {
-    min-height: 86px;
   }
 }
 
@@ -8470,9 +8197,6 @@ nav button {
 }
 
 /* Book appointment date and time panel refinement */
-.appointment-modal .calendar-field > .care-label {
-  display: none;
-}
 
 .calendar-nav {
   display: inline-flex;
@@ -8537,93 +8261,6 @@ nav button {
 
 .availability-legend i.past {
   background: #e7e8e6;
-}
-
-.appointment-modal .availability-calendar::after {
-  margin-top: 14px;
-}
-
-.appointment-modal .time-slot-grid:empty {
-  display: none;
-}
-
-@media (min-width: 901px) {
-  .appointment-modal .calendar-field {
-    grid-column: 2;
-    grid-row: 1 / span 4;
-    padding: 20px 18px 0;
-    border-bottom: 0;
-    border-radius: 14px 14px 0 0;
-    box-shadow: 0 18px 42px rgba(16, 37, 54, .08);
-  }
-
-  .appointment-modal .time-slot-field {
-    grid-column: 2;
-    grid-row: 5;
-    margin-top: -18px;
-    padding: 0 18px 18px;
-    border-top: 0;
-    border-radius: 0 0 14px 14px;
-    box-shadow: 0 18px 42px rgba(16, 37, 54, .08);
-  }
-
-  .appointment-modal .availability-calendar {
-    padding: 0;
-    border: 0;
-    background: transparent;
-    box-shadow: none;
-  }
-
-  .appointment-modal .availability-calendar-head {
-    margin-bottom: 12px;
-  }
-
-  .appointment-modal .availability-weekdays,
-  .appointment-modal .availability-days {
-    gap: 6px;
-  }
-
-  .appointment-modal .availability-days button {
-    min-height: 40px;
-    border-radius: 10px;
-  }
-
-  .appointment-modal .time-slot-head {
-    border-top: 1px solid #e7ece7;
-    padding-top: 14px;
-  }
-
-  .appointment-modal .time-slot-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 9px;
-  }
-
-  .appointment-modal .time-slot-grid button {
-    min-height: 38px;
-    border-radius: 11px;
-  }
-}
-
-@media (max-width: 900px) {
-  .appointment-modal .calendar-field {
-    padding-bottom: 4px;
-    border-bottom: 0;
-    border-radius: 14px 14px 0 0;
-  }
-
-  .appointment-modal .time-slot-field {
-    margin-top: -16px;
-    padding-top: 0;
-    border-top: 0;
-    border-radius: 0 0 14px 14px;
-  }
-
-  .appointment-modal .availability-calendar {
-    padding: 0;
-    border: 0;
-    background: transparent;
-    box-shadow: none;
-  }
 }
 
 /* Reference-style appointments, patients, and detail screens */
@@ -9245,7 +8882,9 @@ nav button {
 
 /* Final appointment calendar contrast and empty-state readability fixes */
 .appointment-modal .availability-days button {
-  min-height: 44px;
+  width: min(100%, var(--appointment-calendar-day-size, 46px));
+  justify-self: center;
+  min-height: 0;
   border-radius: 10px;
   border: 1px solid #d9e3de;
   background: #f8faf7;
@@ -9280,7 +8919,6 @@ nav button {
   border-color: #ecefed;
   background: #f1f2ef;
   color: #aeb8b3;
-  opacity: 1;
 }
 
 .appointment-modal .availability-days button.today:not(.selected) {
@@ -9324,42 +8962,6 @@ nav button {
 
 .appointment-modal .availability-legend i.past {
   background: #e1e4e1;
-}
-
-.appointment-modal .time-slot-head strong {
-  font-size: 18px;
-  line-height: 1.25;
-}
-
-.appointment-modal .time-slot-grid p {
-  grid-column: 1 / -1;
-  width: 100%;
-  min-height: 42px;
-  display: flex;
-  align-items: center;
-  padding: 0;
-  color: #52667c;
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1.45;
-  white-space: normal;
-  text-align: left;
-}
-
-.appointment-modal .time-slot-grid:has(p) {
-  display: block;
-}
-
-.appointment-modal .availability-helper {
-  color: #53677d;
-  font-size: 12px;
-  font-weight: 700;
-}
-
-@media (min-width: 901px) {
-  .appointment-modal .availability-days button {
-    min-height: 42px;
-  }
 }
 
 /* Trash icon for removing an available slot */
@@ -10245,7 +9847,8 @@ nav button {
   }
 
   .patient-detail-view .detail-actions-bar {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
   }
 }
 
@@ -10271,6 +9874,16 @@ nav button {
 .patient-detail-view .detail-actions-bar {
   margin-top: 4px;
 }
+
+.care-patient-selection {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.care-patient-selection .button { min-height: 34px; }
+
 
 .patient-edit-modal {
   width: min(760px, calc(100vw - 24px));
@@ -12006,10 +11619,20 @@ nav button {
 }
 
 .clinical-detail-breadcrumb .link-button {
-  color: #617587;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: #007a5d;
   text-decoration: none;
+  font: inherit;
   font-weight: 700;
+  cursor: pointer;
 }
+.clinical-detail-breadcrumb .link-button:hover { text-decoration: underline; }
+.clinical-detail-breadcrumb .link-button:focus-visible { outline: 2px solid #007a5d; outline-offset: 3px; border-radius: 3px; }
 
 .clinical-detail-breadcrumb span {
   color: #0d2636;
@@ -16767,15 +16390,15 @@ textarea,
   cursor: not-allowed;
 }
 
-.password-security-card .password-field-wrap {
+:is(.password-security-card, .patient-create-form) .password-field-wrap {
   position: relative;
   display: block;
 }
-.password-security-card .password-field-wrap input {
+:is(.password-security-card, .patient-create-form) .password-field-wrap input {
   padding-right: 42px;
   width: 100%;
 }
-.password-security-card .password-toggle-btn {
+:is(.password-security-card, .patient-create-form) .password-toggle-btn {
   position: absolute;
   top: 50%;
   right: 4px;
@@ -16790,7 +16413,7 @@ textarea,
   color: #5f7382;
   cursor: pointer;
 }
-.password-security-card .password-toggle-btn:hover {
+:is(.password-security-card, .patient-create-form) .password-toggle-btn:hover {
   background: rgba(0, 120, 78, .08);
   color: #00784e;
 }
@@ -17376,4 +16999,186 @@ body {
     border-top: 1px solid rgba(163, 183, 146, .28);
     box-shadow: -28px -30px 0 12px rgba(228, 236, 218, .20);
   }
+}
+.booking-schedule-head { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; margin-bottom:10px; color:#102536; }
+.booking-schedule-head small { color:#6c7b82; }
+.booking-schedule-list { display:grid; gap:8px; }
+.booking-schedule-row { display:grid; grid-template-columns:9px 1fr auto; gap:7px; align-items:center; padding:7px 8px; border-radius:8px; font-size:12px; background:#f0f4f1; color:#51616a; }
+.booking-schedule-row strong { font-size:10px; text-transform:uppercase; letter-spacing:.05em; }
+.booking-schedule-dot { width:7px; height:7px; border-radius:50%; background:#9aa8aa; }
+.booking-schedule-row.available { background:#edf8f1; color:#21633d; }.booking-schedule-row.available .booking-schedule-dot { background:#40a66b; }
+.booking-schedule-row.booked { background:#fff0ed; color:#a04436; }.booking-schedule-row.booked .booking-schedule-dot { background:#d96b5b; }
+.booking-schedule-row.unavailable,.booking-schedule-row.closed { background:#f2f3f3; color:#7b8588; }.booking-schedule-row.unavailable .booking-schedule-dot { background:#747e80; }
+.booking-schedule-row.selected { background:#e9efff; color:#3158a6; }.booking-schedule-row.selected .booking-schedule-dot { background:#5278d4; }
+.clinical-detail-actions .button.danger,
+.clinical-detail-bottom-actions .button.danger { display:none; }
+/* Booking modal */
+html:has(.appointment-modal[open]),
+body:has(.appointment-modal[open]) { overflow: hidden; }
+.appointment-modal {
+  width: min(1400px, calc(100vw - 32px));
+  max-width: 1400px;
+  overscroll-behavior: contain;
+}
+
+.appointment-modal .appointment-form {
+  display: grid;
+  gap: 10px;
+  max-width: none;
+  padding: 0 18px 16px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.booking-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, .9fr);
+  align-items: start;
+  gap: 12px;
+}
+
+.booking-column {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.booking-patient-column,
+.booking-date-column,
+.booking-daily-schedule {
+  padding: 12px;
+  border: 1px solid #dce5df;
+  border-radius: 12px;
+  background: #fbfdfb;
+  min-width: 0;
+}
+
+.booking-service-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; }
+.booking-service-heading .text-button { font-size: 12px; padding: 0; white-space: nowrap; }
+.booking-service-field select { margin-top: 9px; font-weight: 750; }
+.appointment-modal .patient-options:empty { display: none; }
+.appointment-modal .patient-options { max-height: 180px; overflow: auto; }
+.appointment-modal .form-note { margin: 0; padding: 10px; }
+.appointment-modal .booking-payment-note { font-size: 12px; }
+.appointment-modal .booking-reason-field textarea { min-height: 64px; }
+.appointment-modal .availability-calendar {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.booking-time-selectors {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 8px;
+}
+.booking-time-selectors > label { min-width: 0; }
+.booking-time-selectors > label > select { min-width: 0; min-height: 38px; padding: 8px 12px; margin-top: 6px; font-weight: 750; }
+.booking-custom-duration { grid-column: 1 / -1; }
+@supports (appearance: base-select) {
+  .booking-start-time,
+  .booking-start-time::picker(select) { appearance: base-select; }
+  .booking-start-time::picker(select) {
+    max-height: min(240px, 40dvh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 1px solid #d9e3de;
+    border-radius: 9px;
+    background: #fff;
+    padding: 4px;
+  }
+  .booking-start-time option { padding: 8px 12px; font-size: 13px; }
+}
+.booking-schedule-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; color: #53677d; font-size: 11px; }
+.booking-schedule-summary span { display: grid; gap: 2px; }
+.booking-schedule-summary strong { color: #102536; font-size: 15px; }
+button.booking-schedule-row { width: 100%; border: 1px solid transparent; text-align: left; cursor: pointer; }
+button.booking-schedule-row:hover:not(:disabled) { border-color: #40a66b; }
+button.booking-schedule-row:disabled { cursor: not-allowed; opacity: .65; }
+.booking-selected-time { margin: 0; text-align: center; color: #006d4e; font-size: 13px; }
+.appointment-modal .availability-helper { margin: 8px 0 0; color: #53677d; font-size: 12px; }
+.appointment-modal .care-modal-actions { position: static; padding-top: 0; background: transparent; }
+
+@media (max-width: 900px) {
+  .booking-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .booking-daily-schedule { grid-column: 1 / -1; }
+}
+
+@media (max-width: 640px) {
+  .booking-columns { grid-template-columns: minmax(0, 1fr); }
+  .appointment-modal .appointment-form { padding-inline: 12px; }
+}
+
+.settings-card.practitioner-hours-card {
+  gap: 12px;
+}
+
+.practitioner-hours-card form {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.practitioner-hours-card form > .button {
+  grid-column: 2;
+  justify-self: end;
+}
+
+@media (max-width: 640px) {
+  .practitioner-hours-card form {
+    grid-template-columns: 1fr;
+  }
+
+  .practitioner-hours-card form > .button {
+    grid-column: 1;
+  }
+}
+
+/* Align the four personal settings cards within their existing grid. */
+.settings-screen { align-items: stretch; }
+.settings-screen > :is(.personal-details-card, .password-security-card, .practitioner-branding-card, .practitioner-hours-card) { grid-template-rows: auto 1fr; }
+.settings-screen > .personal-details-card form,
+.settings-screen > .password-security-card form {
+  display: flex;
+  flex-direction: column;
+}
+.settings-screen > .personal-details-card form > .button:last-child,
+.settings-screen > .password-security-card form > .button:last-child { margin-top: auto; }
+.settings-screen > .practitioner-branding-card { grid-template-rows: auto 1fr auto; }
+.settings-screen > .practitioner-hours-card form { grid-template-rows: auto auto 1fr; }
+.settings-screen > .practitioner-hours-card form > .button { align-self: end; }
+
+.patient-create-modal { width: min(1400px, calc(100vw - 32px)); max-width: 1400px; }
+.patient-create-modal .patient-create-form {
+  max-width: none;
+  grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
+  align-items: stretch;
+}
+.patient-create-modal .patient-create-form .two-columns { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.patient-create-modal .patient-create-form > .care-modal-actions { grid-column: 1 / -1; }
+@media (max-width: 1000px) {
+  .patient-create-modal .patient-create-form { grid-template-columns: 1fr; align-items: start; }
+  .patient-create-modal .patient-create-form .two-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .settings-screen > .practitioner-hours-card form { grid-template-rows: auto; }
+  .patient-create-modal { width: calc(100vw - 18px); }
+  .patient-create-modal .patient-create-form .two-columns { grid-template-columns: 1fr; }
+}
+
+.clinical-template-apply {
+  display: flex;
+  align-items: end;
+  gap: 10px;
+  margin: 14px 0;
+}
+.clinical-template-apply label { display: grid; gap: 5px; width: min(320px, 100%); }
+.clinical-template-apply .button { min-height: 46px; }
+.template-editor-form .summary-panel { grid-column: 1 / -1 !important; }
+@media (max-width: 600px) {
+  .clinical-template-apply { align-items: stretch; flex-direction: column; }
+  .clinical-template-apply label { width: 100%; }
 }

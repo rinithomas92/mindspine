@@ -9,7 +9,7 @@ const requiredColumns: Record<string, string[]> = Object.fromEntries(Object.entr
   unavailable_slots: 'id practitioner_id starts_at duration_minutes',
   appointments: 'id patient_id practitioner_id starts_at duration_minutes service status reason amount created_at updated_at',
   notes: 'id patient_id practitioner_id appointment_id diagnosis notes plan published created_at assessment_json',
-  invoices: 'id patient_id appointment_id amount status payment_reference created_at',
+  invoices: 'id patient_id appointment_id amount status payment_reference presentation_snapshot created_at',
   notifications: 'id user_id title message is_read created_at',
   files: 'id patient_id uploaded_by name mime size content appointment_id document_type description created_at',
   audit: 'id actor_id action entity created_at',
@@ -20,6 +20,13 @@ const requiredColumns: Record<string, string[]> = Object.fromEntries(Object.entr
   services: 'id practitioner_id name amount active',
   service_catalogs: 'practitioner_id',
 }).map(([table, columns]) => [table, columns.split(' ')]));
+
+if (process.env.MINDSPINE_CLINICAL_MODE === "true") {
+  requiredColumns.files.push('published');
+  requiredColumns.physio_records.push('withdrawn');
+  requiredColumns.invoices.push('payment_date', 'refund_date', 'refund_reference');
+  requiredColumns.clinical_revisions = ['id', 'record_id', 'actor_id', 'snapshot', 'created_at'];
+}
 
 export async function verifyDatabaseSchema() {
   const postgres = !!process.env.DATABASE_URL;

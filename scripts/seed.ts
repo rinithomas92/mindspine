@@ -52,6 +52,7 @@ await transaction(async () => {
         [6, 10, "patient5", "doctor", 1],
     ] as const;
     for (const [offset, hour, patient, doctor, index] of bookings) {
+        await run("INSERT INTO care_links(patient_id,clinician_id) VALUES (?,?) ON CONFLICT DO NOTHING", patient, doctor);
         const service = SERVICES[index], aid = id("APT"), completed = offset < 0;
         await run("INSERT INTO appointments(id,patient_id,practitioner_id,starts_at,service,status,reason,amount) VALUES (?,?,?,?,?,?,?,?)", aid, patient, doctor, day(offset, hour), service.name, completed ? "completed" : "confirmed", "Posture and mobility follow-up", service.amount);
         await run("INSERT INTO invoices(id,patient_id,appointment_id,amount,status,payment_reference) VALUES (?,?,?,?,?,?)", id("INV"), patient, aid, service.amount, completed ? "paid" : "unpaid", completed ? "DEMO-OFFLINE-RECEIPT" : "");

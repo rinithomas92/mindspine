@@ -7,7 +7,7 @@ import SplashScreen from "./splash-screen";
 const SPLASH_DURATION_MS = 1000;
 const FADE_DURATION_MS = 300;
 
-export default function SplashGate() {
+export default function SplashGate({ clinical, demo }: { clinical: boolean; demo?: { email: string; password: string } }) {
   const [progress, setProgress] = useState(0);
   const [visible, setVisible] = useState(true);
   const [exiting, setExiting] = useState(false);
@@ -41,7 +41,7 @@ export default function SplashGate() {
   return (
     <>
       <div className={visible ? "ms-login-ready" : "ms-login-ready is-visible"} aria-hidden={visible}>
-        <Login />
+        <Login clinical={clinical} demo={demo} />
       </div>
       {visible && <SplashScreen progress={progress} exiting={exiting} />}
     </>

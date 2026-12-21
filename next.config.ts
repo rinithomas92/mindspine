@@ -3,8 +3,8 @@ const config: NextConfig = {
   turbopack: { root: process.cwd() },
   serverExternalPackages: ["exceljs"],
   // Create Patient / Add Clinician embed a profile picture and (for clinicians) a practice logo
-  // as base64 in the same server action submission — two ~2MB images can exceed the 1MB default.
-  experimental: { serverActions: { bodySizeLimit: "6mb" } },
+  // as base64. Two 1.5 MiB images fit under this cap with room for form fields.
+  experimental: { serverActions: { bodySizeLimit: "4352kb" } },
   async headers() {
     return [
       {

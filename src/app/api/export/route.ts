@@ -1,6 +1,7 @@
 import {physioLines} from "@/lib/physio";
 import { assessmentLines } from "@/lib/assessment";
 import ExcelJS from "exceljs";
+import { exportDatasets } from "@/lib/export-datasets";
 import {reportRange} from '@/lib/report-range';
 import {collectFieldErrors} from '@/lib/field-errors';
 import { currentUser } from "@/lib/auth";
@@ -21,7 +22,9 @@ export async function GET(request: Request) {
     if (!range.success) return Response.json({error:range.error.issues[0].message,fieldErrors:collectFieldErrors(range.error.issues)}, {status:400});
     const appointmentStatus = params.get("appointmentStatus") || "all";
     const paymentStatus = params.get("paymentStatus") || "all";
-    const selectedDatasets = new Set((params.get("datasets") || "patients,clinicians,appointments,billing").split(","));
+    const selectedDatasets = exportDatasets(user, report, params.get("datasets"));
+    if (!selectedDatasets.size) return Response.json({ error: "Select at least one available report dataset." }, { status: 400 });
+    const include = (name: string) => selectedDatasets.has(name);
     const data = await getAppData(user), book = new ExcelJS.Workbook();
     const isOverdue = (a: { status: string; starts_at: string }) => a.status === "confirmed" && new Date(a.starts_at) <= new Date();
     const matchesDate = (value: string) => (!start || value.slice(0, 10) >= start) && (!end || value.slice(0, 10) <= end);
@@ -36,7 +39,6 @@ export async function GET(request: Request) {
     });
     const filteredPatients = data.patients.filter((p) => !patientId || p.id === patientId).filter((p) => !clinicianId || p.clinicianIds?.includes(clinicianId));
     const filteredClinicians = data.practitioners.filter((p) => !clinicianId || p.id === clinicianId);
-    const include = (name: string) => report === "all" || report === "custom" ? selectedDatasets.has(name) : (report === "patient" && name === "patients") || (report === "clinician" && name === "clinicians") || (report === "appointments" && name === "appointments") || (report === "billing" && name === "billing");
     book.creator = "MindSpine";
     book.created = new Date();
     function sheet(name: string, headers: string[], rows: unknown[][]) {
@@ -71,53 +73,30 @@ export async function GET(request: Request) {
         a.service,
         a.status,
     ]));
-    if (user.role === "practitioner" && report === "all") {
-        sheet("Rehabilitation", ["Reference","Patient","Physiotherapist","Evaluation","Type","Released","Details"], data.physioRecords.map(r=>[r.id,r.patient,r.practitioner,r.assessment_id,r.kind,!!r.published,physioLines(r).join("\n")]));
-        sheet("Patients", ["Name", "Email", "Phone", "Medical history"], filteredPatients.map((p) => [p.name, p.email, p.phone, p.history]));
-        sheet("Clinical records", [
-            "Reference",
-            "Patient",
-            "Clinician",
-            "Diagnosis",
-            "Notes",
-            "Plan",
-            "Released",
-            "Date UTC",
-            "Evaluation & progress",
-        ], data.notes.map((n) => [
-            n.id,
-            n.patient,
-            n.practitioner,
-            n.diagnosis,
-            n.notes,
-            n.plan,
-            !!n.published,
-            n.created_at,
-            assessmentLines(n.assessment_json).join("\n"),
-        ]));
+    if (include("rehabilitation")) sheet("Rehabilitation",
+        ["Reference", "Patient", "Physiotherapist", "Evaluation", "Type", "Released", "Details"],
+        data.physioRecords.filter(r => (!patientId || patientId === r.patient_id)
+            && (!clinicianId || clinicianId === r.practitioner_id) && matchesDate(r.created_at))
+            .map(r => [r.id, r.patient, r.practitioner, r.assessment_id, r.kind, !!r.published, physioLines(r).join("\n")]));
+    if (include("clinical")) sheet("Clinical records",
+        ["Reference", "Patient", "Clinician", "Diagnosis", "Notes", "Plan", "Released", "Date UTC", "Evaluation & progress"],
+        data.notes.filter(n => (!patientId || patientId === n.patient_id)
+            && (!clinicianId || clinicianId === n.practitioner_id) && matchesDate(n.created_at))
+            .map(n => [n.id, n.patient, n.practitioner, n.diagnosis, n.notes, n.plan, !!n.published, n.created_at,
+                assessmentLines(n.assessment_json).join("\n")]));
+    if (include("patients")) {
+        if (user.role === "practitioner")
+            sheet("Patients", ["Name", "Email", "Phone", "Medical history"], filteredPatients.map(p => [p.name, p.email, p.phone, p.history]));
+        else sheet("Patients", ["Patient ID", "Full Name", "Email", "Phone", "Date of Birth", "Gender", "Created At"],
+            filteredPatients.map(p => [p.id, p.name, p.email, p.phone, p.date_of_birth, p.gender, p.created_at]));
     }
-    else if (user.role === "admin") {
-        if (include("patients")) sheet("Patients", ["Patient ID", "Full Name", "Email", "Phone", "Date of Birth", "Gender", "Created At"], filteredPatients.map((p) => [p.id, p.name, p.email, p.phone, p.date_of_birth, p.gender, p.created_at]));
-        if (include("clinicians")) sheet("Clinicians", ["Clinician ID", "Full Name", "Email", "Phone", "Specialty", "Status", "Created At"], filteredClinicians.map((p) => [p.id, p.name, p.email, p.phone, p.specialty, p.active ? "Active" : "Inactive", p.created_at]));
-        if (include("users")) sheet("Users", ["User ID", "Full Name", "Email", "Phone", "Role", "Status", "Created At"], data.users.map((p) => [p.id, p.name, p.email, p.phone, p.role, p.active ? "Active" : "Inactive", p.created_at]));
-        if (include("billing")) sheet("Billing", ["Invoice", "Patient", "Service", "Amount INR", "Status", "Receipt reference"], filteredInvoices.map((i) => [i.id, i.patient, i.service, i.amount / 100, i.status, i.payment_reference]));
-    }
-    else
-        sheet("Billing", [
-            "Invoice",
-            "Patient",
-            "Service",
-            "Amount INR",
-            "Status",
-            "Receipt reference",
-        ], filteredInvoices.map((i) => [
-            i.id,
-            i.patient,
-            i.service,
-            i.amount / 100,
-            i.status,
-            i.payment_reference,
-        ]));
+    if (include("clinicians")) sheet("Clinicians", ["Clinician ID", "Full Name", "Email", "Phone", "Specialty", "Status", "Created At"],
+        filteredClinicians.map(p => [p.id, p.name, p.email, p.phone, p.specialty, p.active ? "Active" : "Inactive", p.created_at]));
+    if (include("users")) sheet("Users", ["User ID", "Full Name", "Email", "Phone", "Role", "Status", "Created At"],
+        data.users.filter(u => (!patientId || patientId === u.id) && (!clinicianId || clinicianId === u.id) && matchesDate(u.created_at))
+            .map(u => [u.id, u.name, u.email, u.phone, u.role, u.active ? "Active" : "Inactive", u.created_at]));
+    if (include("billing")) sheet("Billing", ["Invoice", "Patient", "Service", "Amount INR", "Status", "Receipt reference"],
+        filteredInvoices.map(i => [i.id, i.patient, i.service, i.amount / 100, i.status, i.payment_reference]));
     const generatedAt = new Date();
     const pad = (value: number) => String(value).padStart(2, "0");
     const customFilename = `custom_report_${pad(generatedAt.getDate())}_${pad(generatedAt.getMonth() + 1)}_${String(generatedAt.getFullYear()).slice(-2)}_${pad(generatedAt.getHours())}_${pad(generatedAt.getMinutes())}.xlsx`;

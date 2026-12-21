@@ -1,3 +1,4 @@
+import { clinicalMode } from "./clinical-access";
 import {one,run,transaction,id,audit,notify} from './db';
 import {authorize,canAccessPatient} from './domain';
 import {physioInput} from './physio';
@@ -10,6 +11,7 @@ export async function savePhysioRecord(user:User,payload:unknown) {
   return transaction(async()=>{
     const assessment=await one<ClinicalNote>('SELECT * FROM notes WHERE id=?',d.assessmentId);
     authorize(assessment && await canAccessPatient(user,assessment.patient_id),'Choose an evaluation for a patient in your care.');
+    authorize(await one("SELECT id FROM users WHERE id=? AND role='patient' AND active=1", assessment.patient_id), "Patient is inactive or unavailable.");
     authorize(readAssessment(assessment.assessment_json),'A standard or chiropractic evaluation is required first.');
     authorize(!d.published||assessment.published,'Release the evaluation before sharing its rehabilitation records.');
     const recordId=id('PHY');
@@ -21,12 +23,26 @@ export async function savePhysioRecord(user:User,payload:unknown) {
   });
 }
 
+export async function withdrawPhysioRecord(user: User, recordId: string) {
+  authorize(clinicalMode && user.role === 'practitioner' && user.specialty === 'physiotherapist');
+  await transaction(async () => {
+    const record = await one<{patient_id:string; practitioner_id:string}>(
+      'SELECT patient_id,practitioner_id FROM physio_records WHERE id=? AND published=1 AND withdrawn=0', recordId);
+    authorize(record && record.practitioner_id === user.id && await canAccessPatient(user, record.patient_id), 'Record unavailable.');
+    await run('UPDATE physio_records SET published=0,withdrawn=1 WHERE id=?', recordId);
+    await audit(user.id, 'physio.record_withdrawn', recordId);
+  });
+}
+
 export async function deletePhysioRecord(user:User,recordId:string) {
   authorize(user.role==='practitioner'&&user.specialty==='physiotherapist');
   return transaction(async()=>{
-    const existing=await one<{practitioner_id:string;payload:string}>('SELECT * FROM physio_records WHERE id=?',recordId);
+    const existing=await one<{practitioner_id:string;patient_id:string;payload:string;published:number}>('SELECT * FROM physio_records WHERE id=?',recordId);
     authorize(existing,'Record not found.');
     authorize(existing.practitioner_id===user.id,'You can only delete your own records.');
+    authorize(await canAccessPatient(user,existing.patient_id),'Select a patient in your care.');
+    if (clinicalMode) authorize(!existing.published && !await one("SELECT id FROM physio_records WHERE id=? AND withdrawn=1", recordId),
+      "Released rehabilitation records must be retained.");
     await run('DELETE FROM physio_records WHERE id=?',recordId);
     try {
       const reviewDate=(JSON.parse(existing.payload) as {reviewDate?:string}).reviewDate;

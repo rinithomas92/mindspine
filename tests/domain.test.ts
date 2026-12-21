@@ -192,11 +192,12 @@ test('administrator can create supported clinical specialties without giving the
  }
 });
 
-test("unavailability blocks generated booking and rescheduling, and removal restores booking", async () => {
+test("unavailability blocks configured booking and rescheduling, and removal restores booking", async () => {
     const { bookingSlots } = await import("../src/lib/scheduling");
-    const slots = (await bookingSlots(doctor)).filter(s => !s.booked && s.id.startsWith("regular:"));
-    assert(slots.length > 0, "regular hours are bookable without adding availability");
-    const first = slots[20], second = slots[21];
+    for (let i=0;i<2;i++) await run('INSERT INTO slots(id,practitioner_id,starts_at) VALUES (?,?,?)', 'configured-'+i, doctor.id, new Date(Date.now()+(90+i)*86400000).toISOString());
+    const slots = (await bookingSlots(doctor)).filter(s => s.id.startsWith('configured-'));
+    assert.equal(slots.length, 2);
+    const first = slots[0], second = slots[1];
     await run("INSERT INTO unavailable_slots(id,practitioner_id,starts_at) VALUES (?,?,?)", "blocked-test", doctor.id, first.starts_at);
     assert(!(await bookingSlots(doctor)).some(s => s.starts_at === first.starts_at));
     await assert.rejects(book(doctor, first.id, patient.id, "Initial consultation", ""), /no longer available/);
