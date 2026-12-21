@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -177,6 +177,36 @@ test("shared PostgreSQL isolates two clinics with restricted RLS and transaction
         `;
         const appEnv = { ...process.env, DATABASE_URL: url.toString(), MINDSPINE_TENANT_ID: "clinic-a" };
         execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", appCheck], { env: appEnv });
+        const tenantTemplates = `
+            const assert = (await import('node:assert/strict')).default;
+            const db = await import('./src/lib/db.ts');
+            const care = await import('./src/lib/care-record-templates.ts');
+            const invoice = await import('./src/lib/invoice-templates.ts');
+            const user = id => ({id,role:'practitioner',specialty:'physiotherapist'});
+            const draft = {name:'Follow-up',formType:'physiotherapy',notes:'Review',diagnosis:'',plan:'',fields:{}};
+            const bill = {name:'Simple',title:'Invoice',subtitle:'',footerNote:'',showPaymentDetails:true};
+            try {
+                const doctor = user('doctor');
+                const careId = await care.saveCareRecordTemplate(doctor,draft);
+                const billId = await invoice.saveInvoiceTemplate(doctor,bill);
+                await care.saveCareRecordTemplate(doctor,{...draft,id:careId,notes:'Updated'});
+                await invoice.saveInvoiceTemplate(doctor,{...bill,id:billId,title:'Updated invoice'});
+                await invoice.selectDefaultInvoiceTemplate(doctor,billId);
+                assert.equal(await invoice.defaultInvoiceTemplateId(doctor),billId);
+                assert.equal((await care.listCareRecordTemplates(doctor))[0].notes,'Updated');
+                assert.equal((await invoice.listInvoiceTemplates(doctor))[0].title,'Updated invoice');
+                await assert.rejects(care.deleteCareRecordTemplate(user('other-doctor'),careId),/unavailable/);
+                await assert.rejects(invoice.selectDefaultInvoiceTemplate(user('other-doctor'),billId),/unavailable/);
+                await care.deleteCareRecordTemplate(doctor,careId);
+                await invoice.deleteInvoiceTemplate(doctor,billId);
+                assert.equal(await invoice.defaultInvoiceTemplateId(doctor),'');
+                assert.equal((await care.listCareRecordTemplates(doctor)).length,0);
+            } finally { await db.closeDatabase(); }
+        `;
+        execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", tenantTemplates], { env: appEnv });
+        assert.throws(() => execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", tenantTemplates], {
+            env: { ...appEnv, MINDSPINE_TENANT_ID: "clinic-b" }, stdio: "pipe",
+        }), /Template unavailable|unavailable/);
         url.username = "migration_owner";
         assert.throws(() => execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", appCheck], {
             env: { ...appEnv, DATABASE_URL: url.toString() }, stdio: "pipe",
@@ -240,6 +270,46 @@ test("shared PostgreSQL isolates two clinics with restricted RLS and transaction
                     assert(await persistSession("admin", newerHash));
                 } finally { await closeDatabase(); }
             `);
+            const clinicalOwner = new Pool({ ...connection, database: "clinical_fixture", user: "migration_owner" });
+            try {
+                await clinicalOwner.query("CREATE ROLE mindspine_staging_app LOGIN");
+                const deployment = readFileSync("docs/DEPLOYMENT.md", "utf8");
+                const grants = deployment.slice(deployment.indexOf("```sql", deployment.indexOf("After migration, apply these grants")) + 6).split("```")[0];
+                await clinicalOwner.query(grants);
+                await clinicalOwner.query(`INSERT INTO users(id,name,email,password,role,specialty) VALUES
+                    ('doctor','Doctor','doctor@example.test','hash','practitioner','physiotherapist'),
+                    ('other','Other','other@example.test','hash','practitioner','physiotherapist')`);
+                const restricted = new URL(clinicalUrl);
+                restricted.username = "mindspine_staging_app";
+                execute(`
+                    const assert = (await import('node:assert/strict')).default;
+                    const db = await import('./src/lib/db.ts');
+                    const care = await import('./src/lib/care-record-templates.ts');
+                    const invoice = await import('./src/lib/invoice-templates.ts');
+                    const user = id => ({id,role:'practitioner',specialty:'physiotherapist'});
+                    const draft = {name:'Follow-up',formType:'physiotherapy',notes:'Review',diagnosis:'',plan:'',fields:{}};
+                    const bill = {name:'Simple',title:'Invoice',subtitle:'',footerNote:'',showPaymentDetails:true};
+                    try {
+                        const doctor=user('doctor'), other=user('other');
+                        const careId=await care.saveCareRecordTemplate(doctor,draft);
+                        const billId=await invoice.saveInvoiceTemplate(doctor,bill);
+                        await care.saveCareRecordTemplate(doctor,{...draft,id:careId,notes:'Updated'});
+                        await invoice.saveInvoiceTemplate(doctor,{...bill,id:billId,title:'Updated invoice'});
+                        await invoice.selectDefaultInvoiceTemplate(doctor,billId);
+                        assert.equal(await invoice.defaultInvoiceTemplateId(doctor),billId);
+                        await assert.rejects(care.saveCareRecordTemplate(other,{...draft,id:careId}),/unavailable/);
+                        await assert.rejects(invoice.saveInvoiceTemplate(other,{...bill,id:billId}),/unavailable/);
+                        await assert.rejects(care.deleteCareRecordTemplate(other,careId),/unavailable/);
+                        await assert.rejects(invoice.deleteInvoiceTemplate(other,billId),/unavailable/);
+                        await assert.rejects(invoice.selectDefaultInvoiceTemplate(other,billId),/unavailable/);
+                        assert.equal((await care.listCareRecordTemplates(doctor))[0].notes,'Updated');
+                        assert.equal((await invoice.listInvoiceTemplates(doctor))[0].title,'Updated invoice');
+                        await care.deleteCareRecordTemplate(doctor,careId);
+                        await invoice.deleteInvoiceTemplate(doctor,billId);
+                        assert.equal(await invoice.defaultInvoiceTemplateId(doctor),'');
+                    } finally { await db.closeDatabase(); }
+                `, { ...env, DATABASE_URL: restricted.toString() });
+            } finally { await clinicalOwner.end(); }
             assert.throws(() => execute(probe, { ...env, MINDSPINE_CLINICAL_MODE: "false" }), /clinical schema does not match/);
         });
     } finally {

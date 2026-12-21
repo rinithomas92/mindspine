@@ -6,6 +6,7 @@ import { currentUser } from "@/lib/auth";
 import { canAccessPatient, invoiceScope, settings } from "@/lib/domain";
 import { one, audit } from "@/lib/db";
 import type { ClinicalNote, Invoice } from "@/lib/types";
+import {parseInvoiceSnapshot} from '@/lib/invoice-templates';
 export const runtime = "nodejs";
 
 const PAGE_W = 595, PAGE_H = 842;
@@ -78,7 +79,8 @@ export async function GET(request: Request) {
         const i = await one<Invoice & { practitioner_logo?: string }>(`SELECT i.*,p.name patient,a.service,c.practitioner_logo FROM invoices i JOIN users p ON p.id=i.patient_id JOIN appointments a ON a.id=i.appointment_id JOIN users c ON c.id=a.practitioner_id WHERE i.id=? AND ${filter}`, id, ...args);
         if (!i)
             return Response.json({ error: "Invoice not found." }, { status: 404 });
-        const { bytes } = await renderInvoiceReport(i, { ...(await settings()), logo: i.practitioner_logo });
+        const snapshot=parseInvoiceSnapshot(i.presentation_snapshot);
+        const { bytes } = await renderInvoiceReport(i, snapshot??{ ...(await settings()), logo: i.practitioner_logo }, snapshot?.presentation);
         await audit(user.id, "report.downloaded", id);
         return new Response(new Uint8Array(bytes), {
             headers: {

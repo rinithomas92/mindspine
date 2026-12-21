@@ -7,7 +7,7 @@ const batch = z.object({
     practitionerId: z.string().trim().min(1),
     slots: z.array(z.object({
         startsAt: z.iso.datetime({error:'Choose a valid appointment date and time.'}),
-        durationMinutes: z.coerce.number().refine(n=>Number.isInteger(n)&&n>=15&&n<=240&&n%15===0, 'Choose a duration of 15–240 minutes in 15-minute increments.'),
+        durationMinutes: z.coerce.number().refine(n=>Number.isInteger(n)&&n>=15&&n<=1440&&n%15===0, 'Choose a duration of 15–1440 minutes in 15-minute increments.'),
     })).min(1).max(40000),
 });
 
@@ -17,8 +17,11 @@ export async function saveUnavailability(user:User, payload:unknown) { return sa
 async function savePeriods(user:User, payload:unknown, unavailable:boolean) {
     const table = unavailable ? "unavailable_slots" : "slots";
     const {practitionerId,slots} = batch.parse(payload);
+    if (!unavailable && slots.some(s=>s.durationMinutes>240)) throw new FieldError('slots','Availability periods cannot exceed 240 minutes.');
+    if (slots.some(s=>s.durationMinutes>240 && (Date.parse(s.startsAt)+330*60000)%86400000+s.durationMinutes*60000>86400000)) throw new FieldError('slots','Unavailable periods must end within the selected day. Whole-day blocks must begin at midnight IST.');
     if (user.role !== 'admin' && !(user.role === 'practitioner' && user.id === practitionerId))
         throw new Error('You do not have permission for this action.');
+    let preservedAppointments = 0;
     await transaction(async () => {
         if (!await one("SELECT id FROM users WHERE id=? AND role='practitioner' AND active=1", practitionerId))
             throw new FieldError('practitionerId','Clinician not found.');
@@ -42,7 +45,11 @@ async function savePeriods(user:User, payload:unknown, unavailable:boolean) {
                 const start = Date.parse(row.starts_at);
                 return start < end && start + row.duration_minutes*60000 > slot.start;
             };
-            if (appointments.some(intersects)) throw new FieldError('slots',`${when} overlaps an existing appointment. Choose another period; the appointment was preserved. No periods were saved.`);
+            const wholeDayBlock = unavailable && slot.durationMinutes === 1440;
+            if (appointments.some(intersects)) {
+                if (!wholeDayBlock) throw new FieldError('slots',`${when} overlaps an existing appointment. Choose another period; the appointment was preserved. No periods were saved.`);
+                preservedAppointments += appointments.filter(intersects).length;
+            }
             if (existing.some(row=>Date.parse(row.starts_at)===slot.start)) throw new FieldError('slots',`${when} already has a saved period. Remove this duplicate from your selection. No periods were saved.`);
             if (slot.start < previousEnd || existing.some(intersects)) throw new FieldError('slots',`${when} overlaps another period. Adjust its start time or duration. No periods were saved.`);
             previousEnd = end;
@@ -51,4 +58,5 @@ async function savePeriods(user:User, payload:unknown, unavailable:boolean) {
             await run(`INSERT INTO ${table}(id,practitioner_id,starts_at,duration_minutes) VALUES (?,?,?,?)`,id('SLT'),practitionerId,new Date(slot.start).toISOString(),slot.durationMinutes);
         await audit(user.id,unavailable ? 'schedule.time_blocked' : 'schedule.slot_added',practitionerId);
     });
+    return preservedAppointments;
 }

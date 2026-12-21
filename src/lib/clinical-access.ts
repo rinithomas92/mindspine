@@ -17,10 +17,17 @@ export const setupInput = z.object({
     code: z.string().trim().regex(/^[a-f0-9]{32}$/, "Enter the 32-character clinic code."),
     password: z.string().min(12, "Use at least 12 characters.").max(128),
 });
+export const codeInput = setupInput.pick({email:true,code:true});
 const codeDigest = (code: string) => createHash("sha256").update(code).digest("hex");
 
 export async function issueAccessCode(actor: User, userId: string) {
-    if (actor.role !== "admin" || actor.id === userId) throw new Error("Administrator approval is required.");
+    if (actor.id === userId) throw new Error("Administrator approval is required.");
+    if (clinicalMode) {
+        if (actor.role !== "admin") throw new Error("Administrator approval is required.");
+    } else {
+        const target = await one<{role:string}>("SELECT role FROM users WHERE id=? AND active=1",userId);
+        if (target?.role !== "patient" || (actor.role !== "admin" && !(actor.role === "practitioner" && await one("SELECT 1 FROM care_links WHERE patient_id=? AND clinician_id=?",userId,actor.id)))) throw new Error("Patient access is unavailable.");
+    }
     return replaceWithAccessCode(actor.id, userId, false);
 }
 
@@ -43,15 +50,15 @@ async function replaceWithAccessCode(actorId: string, userId: string, recovery: 
     return code;
 }
 
-export async function redeemAccessCode(input: z.infer<typeof setupInput>) {
+export async function redeemAccessCode(input: z.infer<typeof codeInput> & {password?:string}) {
     return transaction(async () => {
         const identifier = input.email.startsWith("+")
             ? `(${canonicalPhoneSql})=? AND role='patient'`
             : "lower(trim(email))=?";
-        const target = await one<{ id: string; password: string }>(`SELECT id,password FROM users WHERE ${identifier} AND active=1 AND NOT ${demoAccountSql}`, input.email);
+        const target = await one<{ id: string; password: string; role:string; phone:string }>(`SELECT id,password,role,phone FROM users WHERE ${identifier} AND active=1 AND NOT ${demoAccountSql}${clinicalMode ? '' : " AND role='patient'"}`, input.email);
         const match = target?.password.match(/^!setup:(\d+):([a-f0-9]{64})$/);
         if (!target || !match || Number(match[1]) <= Date.now() || !timingSafeEqual(Buffer.from(match[2], "hex"), Buffer.from(codeDigest(input.code), "hex"))) return undefined;
-        const passwordHash = hashPassword(input.password);
+        const passwordHash = clinicalMode ? hashPassword(setupInput.shape.password.parse(input.password)) : `!phonehash:${hashPassword(phoneInput.parse(target.phone))}`;
         const updated = await run("UPDATE users SET password=? WHERE id=? AND active=1 AND password=?", passwordHash, target.id, target.password);
         if (!updated.changes) return undefined;
         await run("DELETE FROM sessions WHERE user_id=?", target.id);

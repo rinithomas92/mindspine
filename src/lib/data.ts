@@ -1,10 +1,13 @@
 import { clinicalMode, clinicalDirectoryFilter } from "./clinical-access";
 import { bookingSlots } from "./scheduling";
+import {scheduleDefaults, practitionerSchedule, scheduleTime} from './schedule-defaults';
 import type {PhysioRecord} from "./physio";
 import { patientNote } from './note-visibility';
 import { all, audit } from "./db";
 import { settings, patientsInCare, invoiceScope } from "./domain";
 import {ensureServices, type Service} from './services';
+import {listCareRecordTemplates} from './care-record-templates';
+import {listInvoiceTemplates,defaultInvoiceTemplateId} from './invoice-templates';
 import type { AppData, User, Appointment, ClinicalNote, Invoice, Notification, Slot, FileRecord, Audit, } from "./types";
 const publicUser = "CASE WHEN password LIKE '!%' THEN 0 ELSE 1 END portal_access,id,name,email,role,specialty,active,phone,date_of_birth,gender,referral_source,avatar,practitioner_logo,created_at";
 export async function getAppData(user: User): Promise<AppData> {
@@ -15,6 +18,9 @@ export async function getAppData(user: User): Promise<AppData> {
             : "a.practitioner_id=?";
     const args = user.role === "admin" ? [] : [user.id];
     const invoiceAccess = invoiceScope(user);
+    const todayStart = Date.parse(scheduleTime(new Date().toLocaleDateString("en-CA", {timeZone:"Asia/Kolkata"}), "00:00"));
+    const recentPeriodStart = new Date(todayStart - 1440 * 60000).toISOString();
+    const inCurrentSchedule = (period: { starts_at: string; duration_minutes: number }) => Date.parse(period.starts_at) + period.duration_minutes * 60000 > todayStart;
     // Independent reads share the existing bounded connection pool; no patient data is cached.
     const [appointments, rawPatients, clinicianLinks, notes, invoices, prefs, physioRecords, users, practitioners, notifications, slots, files, audits] = await Promise.all([
         all<Appointment>(`SELECT a.*,p.name patient,c.name practitioner FROM appointments a JOIN users p ON p.id=a.patient_id JOIN users c ON c.id=a.practitioner_id WHERE ${apFilter} ORDER BY a.starts_at`, ...args),
@@ -55,8 +61,14 @@ export async function getAppData(user: User): Promise<AppData> {
     const patients = rawPatients.map((p) => ({ ...p, clinicianIds: [...(clinicianMap.get(p.id) ?? [])] }));
     for (const practitioner of practitioners) await ensureServices(practitioner.id);
     const services = await all<Service>('SELECT * FROM services ORDER BY name');
+    const careRecordTemplates = await listCareRecordTemplates(user);
+    const invoiceTemplates = await listInvoiceTemplates(user);
+    const selectedInvoiceTemplate = await defaultInvoiceTemplateId(user);
     return {
         services,
+        careRecordTemplates,
+        invoiceTemplates,
+        defaultInvoiceTemplateId:selectedInvoiceTemplate,
         physioRecords,
         generatedAt: new Date().toISOString(),
         user: {
@@ -100,15 +112,21 @@ export async function getAppData(user: User): Promise<AppData> {
         practitioners,
         notifications,
         slots,
+        occupiedPeriods: await all<{practitioner_id:string;starts_at:string;duration_minutes:number}>("SELECT practitioner_id,starts_at,duration_minutes FROM appointments WHERE status!='cancelled' AND starts_at>?", recentPeriodStart).then(periods => periods.filter(inCurrentSchedule)),
         explicitSlots: user.role === 'patient' ? [] : await all<Slot>(`SELECT s.*,u.name practitioner,0 booked FROM slots s JOIN users u ON u.id=s.practitioner_id WHERE s.starts_at>? ${user.role === 'practitioner' ? 'AND s.practitioner_id=?' : ''} ORDER BY s.starts_at`, new Date().toISOString(), ...(user.role === 'practitioner' ? [user.id] : [])).then(rows => rows.map(s => ({...s, booked: Number(appointments.some(a => a.status !== 'cancelled' && a.practitioner_id === s.practitioner_id && Date.parse(a.starts_at) < Date.parse(s.starts_at) + s.duration_minutes*60000 && Date.parse(s.starts_at) < Date.parse(a.starts_at) + a.duration_minutes*60000))}))),
-        unavailableSlots: user.role === "patient" ? [] : await all<Slot>(`SELECT s.*,u.name practitioner,0 booked FROM unavailable_slots s JOIN users u ON u.id=s.practitioner_id WHERE s.starts_at>? ${user.role === "practitioner" ? "AND s.practitioner_id=?" : ""} ORDER BY s.starts_at`,new Date().toISOString(),...(user.role === "practitioner" ? [user.id] : [])),
+        unavailableSlots: await all<Slot>(`SELECT s.*,u.name practitioner,0 booked FROM unavailable_slots s JOIN users u ON u.id=s.practitioner_id WHERE s.starts_at>? ${user.role === "practitioner" ? "AND s.practitioner_id=?" : ""} ORDER BY s.starts_at`, recentPeriodStart, ...(user.role === "practitioner" ? [user.id] : [])).then(periods => periods.filter(inCurrentSchedule)),
         files,
         audits,
         settings: {
             clinicName: prefs.clinicName,
             address: prefs.address,
             cancellationHours: Number(prefs.cancellationHours),
+            workingStart: prefs.workingStart ?? scheduleDefaults.workingStart,
+            workingEnd: prefs.workingEnd ?? scheduleDefaults.workingEnd,
+            workingDays: prefs.workingDays ?? scheduleDefaults.workingDays,
+            bookingHorizon: Number(prefs.bookingHorizon ?? scheduleDefaults.bookingHorizon),
         },
+        practitionerSchedules: Object.fromEntries(practitioners.map(p => [p.id, practitionerSchedule(prefs,p.id)])),
         demo: user.id === "demo-physiotherapist",
     };
 }

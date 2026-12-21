@@ -8,6 +8,7 @@ import type {FieldErrors} from '@/lib/field-errors';
 import {useMemo, useState} from 'react';
 import {ArrowLeft, FileText, Download, Search, ChevronRight} from 'lucide-react';
 import type {Appointment,User} from '@/lib/types';
+import type {CareRecordTemplate} from '@/lib/care-record-templates';
 import {evaluationGroups,standardGroups,formTitle,type Assessment} from '@/lib/assessment';
 import {date, Avatar} from './ui';
 
@@ -91,18 +92,22 @@ function ClinicalPreview({patientName,patientMeta,fields,summary,type,progress,c
  </div>;
 }
 
-export default function ClinicalForm({clinical,appointments,patients,specialty,pending,fieldErrors,onSave,onCancel,clinicianName='Current clinician',editNote}:{clinical?:boolean;appointments:Appointment[];patients:User[];specialty?:string;pending:boolean;fieldErrors?:FieldErrors;onSave:(data:unknown)=>void;onCancel?:()=>void;clinicianName?:string;editNote?:{id:string;patientId:string;appointmentId:string;diagnosis:string;notes:string;plan:string;published:boolean;assessment?:Assessment}}) {
+export default function ClinicalForm({clinical,appointments,patients,specialty,pending,fieldErrors,onSave,onCancel,clinicianName='Current clinician',editNote,initialPatientId,templates=[],templateDraft,onSaveTemplate}:{clinical?:boolean;appointments:Appointment[];patients:User[];specialty?:string;pending:boolean;fieldErrors?:FieldErrors;onSave?:(data:unknown)=>void;onCancel?:()=>void;clinicianName?:string;editNote?:{id:string;patientId:string;appointmentId:string;diagnosis:string;notes:string;plan:string;published:boolean;assessment?:Assessment};initialPatientId?:string;templates?:CareRecordTemplate[];templateDraft?:CareRecordTemplate|null;onSaveTemplate?:(data:unknown)=>void}) {
  const validation = useFieldValidation();
  useValidationEffect(()=>{if(fieldErrors) validation.show(fieldErrors);},[fieldErrors]);
  const isPhysio=specialty==='physiotherapist';
- const [type,setType]=useState<Assessment['type']>(editNote?.assessment?.type||'physiotherapy');
+ const templateMode=!!onSaveTemplate;
+ const initialPatient=initialPatientId&&!editNote?patients.find(patient=>patient.id===initialPatientId):undefined;
+ const [templateName,setTemplateName]=useState(templateDraft?.name||'');
+ const [selectedTemplateId,setSelectedTemplateId]=useState('');
+ const [type,setType]=useState<Assessment['type']>(templateDraft?.formType==='chiropractic'?'chiropractic':templateDraft?.formType==='physiotherapy'?'physiotherapy':editNote?.assessment?.type||'physiotherapy');
  const [visit,setVisit]=useState(editNote?.appointmentId||'');
  const [patientMode,setPatientMode]=useState('existing');
- const [patientId,setPatientId]=useState(editNote?.patientId||'');
+ const [patientId,setPatientId]=useState(editNote?.patientId||initialPatient?.id||'');
  const [newPatient,setNewPatient]=useState({name:'',email:'',phone:'+91',password:'',portalAccess:false});
- const [fields,setFields]=useState<Record<string,string>>({evaluationDate:new Date(Date.now() + 330 * 60000).toISOString().slice(0,10),...(editNote?.assessment?.fields||{})});
+ const [fields,setFields]=useState<Record<string,string>>(templateMode ? {...(templateDraft?.fields||{})} : {evaluationDate:new Date(Date.now() + 330 * 60000).toISOString().slice(0,10),...(initialPatient?{contact:initialPatient.phone||'',gender:initialPatient.gender||'',...(initialPatient.date_of_birth?{age:String(new Date().getFullYear()-new Date(initialPatient.date_of_birth).getFullYear())}:{})}:{}),...(editNote?.assessment?.fields||{})});
  const [progress,setProgress]=useState<Assessment['progress']>(editNote?.assessment?.progress||[]);
- const [summary,setSummary]=useState({diagnosis:editNote?.diagnosis||'',notes:editNote?.notes||'',plan:editNote?.plan||''});
+ const [summary,setSummary]=useState({diagnosis:templateDraft?.diagnosis||editNote?.diagnosis||'',notes:templateDraft?.notes||editNote?.notes||'',plan:templateDraft?.plan||editNote?.plan||''});
  const [published,setPublished]=useState(editNote?.published||false);
  const [preview,setPreview]=useState(false);
  const groups=type==='chiropractic'?evaluationGroups:standardGroups;
@@ -130,12 +135,38 @@ export default function ClinicalForm({clinical,appointments,patients,specialty,p
    if(Object.keys(errors).length){validation.show(errors);return;}
    validation.show({});
    const keys=groups.flatMap(g=>g.fields.map(f=>f[0] as string));
-   onSave({...summary,...(editNote?{noteId:editNote.id}:{}),...(patientMode==='new'?{newPatient}:{patientId,appointmentId:visit}),published:nextPublished,...(isPhysio?{assessment:{type,fields:Object.fromEntries(Object.entries(fields).filter(([k])=>keys.includes(k))),progress}}:{})});
+   onSave?.({...summary,...(editNote?{noteId:editNote.id}:{}),...(patientMode==='new'?{newPatient}:{patientId,appointmentId:visit}),published:nextPublished,...(isPhysio?{assessment:{type,fields:Object.fromEntries(Object.entries(fields).filter(([k])=>keys.includes(k))),progress}}:{})});
  }
  function renderField(key:string,label:string,kind:'input'|'textarea'|'number'='textarea',placeholder?:string){
-   const field = 'assessment.fields.'+key;
+   const field = (templateMode?'fields.':'assessment.fields.')+key;
    return <label><FieldLabel>{label}</FieldLabel>{kind==='textarea'?<textarea {...validation.props(field)} name={field} rows={2} maxLength={2000} placeholder={placeholder||'Enter details...'} value={fields[key]||''} onChange={e=>{validation.clear(field);setField(key,e.target.value);}}/>:<input {...validation.props(field)} name={field} type={kind==='number'?'number':'text'} min={kind==='number'?0:undefined} max={kind==='number'?130:undefined} placeholder={placeholder||''} value={fields[key]||''} onChange={e=>{validation.clear(field);setField(key,e.target.value);}}/>}{validation.error(field)}</label>;
  }
+ const compatibleTemplates=templates.filter(template=>template.formType===(isPhysio?type:'clinical'));
+ function applyTemplate(){
+   const template=compatibleTemplates.find(item=>item.id===selectedTemplateId);
+   if(!template)return;
+   const personalKeys=new Set(['evaluationDate','age','gender','contact','address','profession']);
+   const hasContent=Object.values(summary).some(value=>value.trim())||Object.entries(fields).some(([key,value])=>!personalKeys.has(key)&&value.trim());
+   if(hasContent&&!window.confirm('Replace the current clinical note content with this template? Patient and visit details will be kept.'))return;
+   setSummary({notes:template.notes,diagnosis:template.diagnosis,plan:template.plan});
+   setFields(previous=>({...Object.fromEntries(Object.entries(previous).filter(([key])=>personalKeys.has(key))),...template.fields}));
+   validation.show({});
+ }
+ if(templateMode)return <form ref={validation.form} noValidate className="evaluation-form clinical-note-form template-editor-form" onSubmit={event=>{
+   event.preventDefault();if(pending)return;
+   const errors=validation.nativeErrors();if(Object.keys(errors).length){validation.show(errors);return;}
+   onSaveTemplate?.({id:templateDraft?.id,name:templateName,formType:isPhysio?type:'clinical',...summary,fields:isPhysio?fields:{}});
+ }}><fieldset disabled={pending}>
+   <div className="evaluation-grid clinical-note-grid">
+     <FormPanel number={1} title="Template Details" id="template-details" className="patient-visit-panel" open><div className="evaluation-fields"><label><FieldLabel required>Template name</FieldLabel><input {...validation.props('name')} name="name" required maxLength={100} value={templateName} onChange={event=>setTemplateName(event.target.value)}/>{validation.error('name')}</label>{isPhysio&&<label><FieldLabel required>Form type</FieldLabel><select aria-label="Template form type" value={type} onChange={event=>setType(event.target.value as Assessment['type'])}><option value="physiotherapy">Standard physiotherapy</option><option value="chiropractic">Chiropractic evaluation</option></select></label>}</div><p className="form-note">Templates contain reusable clinical text only. Patient, visit, date and progress details are never saved here.</p></FormPanel>
+     {isPhysio&&<FormPanel number={2} title="Chief Complaint & History" id="template-history" className="history-panel"><div className="evaluation-fields history-fields"><label><FieldLabel>Chief Complaint (C/C)</FieldLabel><textarea {...validation.props('notes')} name="notes" rows={2} maxLength={10000} value={summary.notes} onChange={event=>setSummary({...summary,notes:event.target.value})}/>{validation.error('notes')}</label>{renderField('hopi','History of Present Illness (HOPI)')}{renderField('medicalHistory','Medical History')}{renderField('surgicalHistory','Surgical History')}{renderField('familyHistory','Family History')}</div></FormPanel>}
+     {isPhysio&&<FormPanel number={3} title="Examination" id="template-examination" className="examination-panel"><div className="evaluation-fields examination-fields">{renderField('bp','Blood Pressure (BP)','input')}{renderField('hr','Heart Rate (HR)','input')}{renderField('weight','Weight','input')}{renderField('height','Height','input')}</div></FormPanel>}
+     {isPhysio&&<FormPanel number={4} title="On Observation" id="template-observation" className="observation-panel"><div className="evaluation-fields compact-clinical-fields">{(groupByTitle['On Observation']?.fields||[]).map(([key,label])=><div key={key}>{renderField(key,label)}</div>)}</div></FormPanel>}
+     {isPhysio&&<FormPanel number={5} title="On Palpation" id="template-palpation" className="palpation-panel"><div className="evaluation-fields compact-clinical-fields">{(groupByTitle['On Palpation']?.fields||[]).map(([key,label])=><div key={key}>{renderField(key,label)}</div>)}</div></FormPanel>}
+     {isPhysio&&<FormPanel number={6} title="MMT" id="template-mmt" className="mmt-panel"><div className="evaluation-fields mmt-fields">{(groupByTitle['MMT']?.fields||[]).map(([key,label])=><div key={key}>{renderField(key,label)}</div>)}</div></FormPanel>}
+     <FormPanel number={isPhysio?7:2} title="Clinical Summary" id="template-summary" className="summary-panel"><div className="evaluation-fields summary-fields">{!isPhysio&&<label><FieldLabel>Clinical Notes</FieldLabel><textarea {...validation.props('notes')} name="notes" rows={3} maxLength={10000} value={summary.notes} onChange={event=>setSummary({...summary,notes:event.target.value})}/>{validation.error('notes')}</label>}<label><FieldLabel>Diagnosis / Clinical Summary</FieldLabel><textarea {...validation.props('diagnosis')} name="diagnosis" rows={2} maxLength={200} value={summary.diagnosis} onChange={event=>setSummary({...summary,diagnosis:event.target.value})}/>{validation.error('diagnosis')}</label><label><FieldLabel>Treatment Plan</FieldLabel><textarea {...validation.props('plan')} name="plan" rows={2} maxLength={10000} value={summary.plan} onChange={event=>setSummary({...summary,plan:event.target.value})}/>{validation.error('plan')}</label></div></FormPanel>
+   </div><div className="evaluation-footer"><div className="clinical-footer-actions">{onCancel&&<button type="button" className="button secondary" onClick={onCancel}>Cancel</button>}<button className="button primary" disabled={pending}>{pending?'Saving…':'Save Template'}</button></div></div>
+ </fieldset></form>;
  if (preview) {
    const patientName = patientMode==='existing' ? (selectedPatient?.name||'') : newPatient.name;
    const age = fields.age ? fields.age + ' years' : '';
@@ -145,6 +176,7 @@ export default function ClinicalForm({clinical,appointments,patients,specialty,p
  }
  return <form ref={validation.form} noValidate className="evaluation-form clinical-note-form" onSubmit={e=>{e.preventDefault();submit(published);}}><fieldset disabled={pending}>
   <div className="clinical-form-actions"><button type="button" className="button secondary" disabled={pending} onClick={()=>submit(false)}>Save Draft</button><button type="button" className="button secondary" onClick={()=>setPreview(!preview)}>Preview</button><button type="button" className="button primary" disabled={pending} onClick={()=>submit(published)}>{pending?'Saving...':editNote?'Update Clinical Note':published?'Save & Release to Patient':'Save Clinical Record'}</button></div>
+  <div className="clinical-template-apply"><label>Care record template<select aria-label="Care record template" value={compatibleTemplates.some(item=>item.id===selectedTemplateId)?selectedTemplateId:''} onChange={event=>setSelectedTemplateId(event.target.value)}><option value="">{compatibleTemplates.length?'Choose a template':'No templates for this form type'}</option>{compatibleTemplates.map(template=><option key={template.id} value={template.id}>{template.name}</option>)}</select></label><button type="button" className="button secondary" disabled={!compatibleTemplates.some(item=>item.id===selectedTemplateId)||pending} onClick={applyTemplate}>Apply</button></div>
   <div className="evaluation-grid clinical-note-grid">
    <FormPanel number={1} title="Patient & Visit" id="patient-visit" className="patient-visit-panel" open>
     <div className="evaluation-fields patient-visit-fields">

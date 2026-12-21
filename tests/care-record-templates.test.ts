@@ -1,0 +1,41 @@
+import {after,test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import type {User} from '../src/lib/types';
+
+delete process.env.DATABASE_URL;
+delete process.env.VERCEL;
+delete process.env.MINDSPINE_TENANT_ID;
+process.env.MINDSPINE_CLINICAL_MODE='false';
+const directory=mkdtempSync(join(tmpdir(),'mindspine-care-templates-'));
+process.env.DATABASE_PATH=join(directory,'test.sqlite');
+const {one,run,closeDatabase}=await import('../src/lib/db');
+const {saveCareRecordTemplate,deleteCareRecordTemplate,listCareRecordTemplates}=await import('../src/lib/care-record-templates');
+after(async()=>{await closeDatabase();rmSync(directory,{recursive:true,force:true});});
+
+test('templates are practitioner-owned, compatible and exclude patient data',async()=>{
+  await run("INSERT INTO users(id,name,email,password,role,specialty) VALUES ('physio','Physio','physio@example.test','hash','practitioner','physiotherapist'),('other','Other','other@example.test','hash','practitioner','psychologist'),('patient','Patient','patient@example.test','hash','patient','')");
+  await run("INSERT INTO notes(id,patient_id,practitioner_id,diagnosis,notes,plan,published) VALUES ('note','patient','physio','Original','Original','Original',0)");
+  const physio=(await one<User>("SELECT * FROM users WHERE id='physio'"))!,other=(await one<User>("SELECT * FROM users WHERE id='other'"))!;
+  const content={name:'Follow-up',formType:'physiotherapy',notes:'Reusable complaint',diagnosis:'Review findings',plan:'Reassess',fields:{hopi:'Review symptoms'}};
+  const templateId=await saveCareRecordTemplate(physio,content);
+  assert.equal((await listCareRecordTemplates(physio))[0].id,templateId);
+  assert.equal((await listCareRecordTemplates(other)).length,0);
+  await assert.rejects(saveCareRecordTemplate(other,{...content,id:templateId,formType:'clinical',fields:{}}),/unavailable/);
+  await assert.rejects(deleteCareRecordTemplate(other,templateId),/unavailable/);
+  await assert.rejects(saveCareRecordTemplate(physio,{...content,fields:{contact:'patient phone'}}),/Patient-specific/);
+  await assert.rejects(saveCareRecordTemplate(physio,{...content,formType:'clinical',fields:{}}),/unavailable/);
+  await assert.rejects(saveCareRecordTemplate(other,{...content,id:undefined}),/unavailable/);
+  const otherTemplateId=await saveCareRecordTemplate(other,{name:'Psychology follow-up',formType:'clinical',notes:'Review progress',diagnosis:'',plan:'',fields:{}});
+  assert.equal((await listCareRecordTemplates(other))[0].id,otherTemplateId);
+  assert.equal((await listCareRecordTemplates(physio)).length,1);
+  await saveCareRecordTemplate(physio,{...content,id:templateId,name:'Follow-up revised'});
+  assert.equal((await listCareRecordTemplates(physio))[0].name,'Follow-up revised');
+  assert.equal((await one<{notes:string}>("SELECT notes FROM notes WHERE id='note'"))!.notes,'Original');
+  await deleteCareRecordTemplate(physio,templateId);
+  await deleteCareRecordTemplate(other,otherTemplateId);
+  assert.equal((await listCareRecordTemplates(physio)).length,0);
+  assert.equal((await one<{notes:string}>("SELECT notes FROM notes WHERE id='note'"))!.notes,'Original');
+});

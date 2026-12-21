@@ -2,11 +2,11 @@
 import {savePhysioRecord, deletePhysioRecord, withdrawPhysioRecord} from "@/lib/physio-domain";
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
-import { requireUser, createSession, destroySession } from "@/lib/auth";
+import { currentUser, createSession, destroySession } from "@/lib/auth";
 import { hashPassword, verifyPassword } from "@/lib/password";
 import {saveClinicalNote, addProgressEntry, deleteClinicalNote, deleteProgressEntry} from "@/lib/clinical-notes";
 import { authInput, matchesPortal } from "@/lib/auth-input";
-import { one, all, run, id, transaction, audit, notify } from "@/lib/db";
+import { one, all, run, id, transaction, audit, notify, settingsConflictTarget } from "@/lib/db";
 import { createManagedUser, authorize, book, changeAppointment, editAppointmentDetails, deleteAppointment, deactivatePatient, updateInvoice, setDocumentRelease, takeRateLimit, peekRateLimit, clearRateLimit, canAccessPatient, } from "@/lib/domain";
 import type { User } from "@/lib/types";
 import { phoneInput, normalizePhone } from '@/lib/phone';
@@ -14,7 +14,9 @@ import {initialPassword} from '@/lib/patient-input';
 import {collectFieldErrors, FieldError, type FieldErrors} from '@/lib/field-errors';
 import {canonicalPhoneSql} from '@/lib/login-identifiers';
 import {saveService} from '@/lib/services';
-import { clinicalMode, demoAccountSql, issueAccessCode, redeemAccessCode, setupInput } from "@/lib/clinical-access";
+import {saveCareRecordTemplate,deleteCareRecordTemplate} from '@/lib/care-record-templates';
+import {saveInvoiceTemplate,deleteInvoiceTemplate,selectDefaultInvoiceTemplate} from '@/lib/invoice-templates';
+import { clinicalMode, demoAccountSql, issueAccessCode, redeemAccessCode, setupInput, codeInput } from "@/lib/clinical-access";
 import { isInlineImage, maxInlineImageBytes } from "@/lib/upload-input";
 import {saveAvailability, saveUnavailability} from '@/lib/availability';
 const text = z.string().trim().min(1, "This field is required.").max(200, "Must be 200 characters or fewer.");
@@ -96,8 +98,7 @@ export async function authenticate(payload: unknown): Promise<Result> {
 }
 export async function claimClinicAccess(payload: unknown): Promise<Result> {
     try {
-        authorize(clinicalMode);
-        const input = setupInput.parse(payload);
+        const input = (clinicalMode ? setupInput : codeInput).parse(payload);
         const key = "setup:" + input.email;
         await takeRateLimit(key);
         const credential = await redeemAccessCode(input);
@@ -128,9 +129,16 @@ export async function logout() {
 }
 export async function mutate(action: string, payload: unknown): Promise<Result> {
     try {
-        const user = await requireUser();
+        const user = await currentUser(true);
+        authorize(user, "Please sign in to continue.");
+        authorize(!user.must_change_password || action === "password", "Change your password before continuing.");
         switch (action) {
             case 'service': { await saveService(user,payload); break; }
+            case 'careTemplate': { await saveCareRecordTemplate(user,payload); break; }
+            case 'deleteCareTemplate': { await deleteCareRecordTemplate(user,z.object({id:z.string()}).parse(payload).id); break; }
+            case 'invoiceTemplate': { await saveInvoiceTemplate(user,payload); break; }
+            case 'deleteInvoiceTemplate': { await deleteInvoiceTemplate(user,z.object({id:z.string()}).parse(payload).id); break; }
+            case 'defaultInvoiceTemplate': { await selectDefaultInvoiceTemplate(user,z.object({id:z.string()}).parse(payload).id); break; }
             case "book": {
                 const d = z
                     .object({
@@ -273,7 +281,8 @@ export async function mutate(action: string, payload: unknown): Promise<Result> 
                 const u = await one<{
                     password: string;
                 }>("SELECT password FROM users WHERE id=?", user.id);
-                if (!u || !verifyPassword(d.current,u.password)) {
+                const phoneInitial = !!(u?.password.startsWith('!phonehash:') && verifyPassword(normalizePhone(d.current),u.password.slice('!phonehash:'.length)));
+                if (!u || (!verifyPassword(d.current,u.password) && !phoneInitial)) {
                     await takeRateLimit(key);
                     throw new FieldError('current','Current password is incorrect.');
                 }
@@ -311,8 +320,12 @@ export async function mutate(action: string, payload: unknown): Promise<Result> 
                             if (!phone.success) ctx.addIssue({code:'custom', path:['phone'], message:phone.error.issues[0].message});
                         }
                         if (!clinicalMode && (value.role !== 'patient' || value.portalAccess === 'on')) {
-                            const initial = password.safeParse(value.password);
-                            if (!initial.success) ctx.addIssue({code:'custom', path:['password'], message:initial.error.issues[0].message});
+                            if (value.role === 'patient') {
+                                if (normalizePhone(value.password) !== normalizePhone(value.phone)) ctx.addIssue({code:'custom',path:['password'],message:'Initial password must match the registered phone number.'});
+                            } else {
+                                const initial = password.safeParse(value.password);
+                                if (!initial.success) ctx.addIssue({code:'custom', path:['password'], message:initial.error.issues[0].message});
+                            }
                         }
                     })
                     .parse(payload);
@@ -354,26 +367,19 @@ export async function mutate(action: string, payload: unknown): Promise<Result> 
                 break;
             }
             case "issueClinicAccess": {
-                authorize(clinicalMode);
                 const d = z.object({ id: text, verified: z.literal(true) }).parse(payload);
                 const accessCode = await issueAccessCode(user, d.id);
                 return { ok: true, message: "Clinic access code created.", accessCode };
             }
             case "enablePatientAccess": {
-                authorize(!clinicalMode, "Use a clinic access code.");
-                const d = z.object({id:text,password}).parse(payload);
-                authorize(user.role === 'admin' || (user.role === 'practitioner' && await canAccessPatient(user,d.id)));
-                const target = await one<{password:string}>("SELECT password FROM users WHERE id=? AND role='patient' AND active=1", d.id);
-                authorize(target && target.password === '!portal-disabled', 'Portal access is already enabled or the patient is inactive.');
-                await run('UPDATE users SET password=? WHERE id=?',hashPassword(d.password),d.id);
-                await audit(user.id,'patient.portal_enabled',d.id);
-                break;
+                authorize(false, "Issue a clinic access code after verifying the patient.");
             }
             case "resetPassword": {
                 authorize(!clinicalMode, "Use a clinic access code.");
                 authorize(user.role === "admin");
                 const d = z.object({ id: text, password }).parse(payload);
                 authorize(d.id !== user.id, "Change your own password in Settings.");
+                authorize(!await one("SELECT id FROM users WHERE id=? AND role='patient'",d.id), "Issue a clinic access code for patient access.");
                 await transaction(async () => {
                     const result = await run("UPDATE users SET password=? WHERE id=? AND password<>?", hashPassword(d.password), d.id, "!portal-disabled");
                     authorize(result.changes, "Account unavailable for password reset. Enable portal access first if it is disabled.");
@@ -455,10 +461,11 @@ export async function mutate(action: string, payload: unknown): Promise<Result> 
             }
             case "blockTime":
             case "blockTimes": {
-                await saveUnavailability(user, action === "blockTime" ? {
+                const preserved = await saveUnavailability(user, action === "blockTime" ? {
                     practitionerId: (payload as {practitionerId?:string})?.practitionerId,
                     slots: [payload],
                 } : payload);
+                if (preserved) return {ok:true,message:`Unavailable time saved. Warning: ${preserved} existing appointment(s) remain booked on this date and were preserved.`};
                 break;
             }
             case "deleteSlot":
@@ -484,12 +491,27 @@ export async function mutate(action: string, payload: unknown): Promise<Result> 
                     clinicName: text,
                     address: text,
                     cancellationHours: z.coerce.number().int().min(0).max(168),
+                    workingStart: z.string().regex(/^\d\d:\d\d$/),
+                    workingEnd: z.string().regex(/^\d\d:\d\d$/),
+                    workingDays: z.string().regex(/^[0-6](,[0-6])*$/),
+                    bookingHorizon: z.coerce.number().int().min(1).max(365),
                 })
+                    .refine(v=>v.workingStart<v.workingEnd,{message:'End time must follow start time.',path:['workingEnd']})
                     .parse(payload);
                 await transaction(async () => {
                     for (const [key, value] of Object.entries(d))
-                        await run("UPDATE settings SET value=? WHERE key=?", String(value), key);
+                        await run(`INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT ${settingsConflictTarget} DO UPDATE SET value=excluded.value`, key, String(value));
                     await audit(user.id, "settings.updated", "clinic");
+                });
+                break;
+            }
+            case "practitionerSchedule": {
+                authorize(user.role === "practitioner");
+                const d = z.object({workingStart:z.string().regex(/^\d\d:\d\d$/),workingEnd:z.string().regex(/^\d\d:\d\d$/),workingDays:z.enum(["0,1,2,3,4,5,6","1,2,3,4,5,6","1,2,3,4,5"]),bookingHorizon:z.coerce.number().int().min(1).max(365)})
+                    .refine(v=>v.workingStart<v.workingEnd,{message:"End time must follow start time.",path:["workingEnd"]}).parse(payload);
+                await transaction(async () => {
+                    for (const [key,value] of Object.entries(d)) await run(`INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT ${settingsConflictTarget} DO UPDATE SET value=excluded.value`, `practitioner.${user.id}.${key}`, String(value));
+                    await audit(user.id,"settings.practitioner_schedule_updated",user.id);
                 });
                 break;
             }
@@ -525,6 +547,12 @@ export async function mutate(action: string, payload: unknown): Promise<Result> 
             invoice: "Payment recorded successfully.",
             resetPassword: "Password reset successfully.",
             settings: "Clinic settings saved.",
+            careTemplate: "Care record template saved.",
+            deleteCareTemplate: "Care record template deleted.",
+            invoiceTemplate: "Invoice template saved.",
+            deleteInvoiceTemplate: "Invoice template deleted.",
+            defaultInvoiceTemplate: "Default invoice template updated.",
+            practitionerSchedule: "Working hours saved.",
             read: "Notifications updated.",
             specialty: "Specialty updated.",
             toggleUser: "Account status updated.",

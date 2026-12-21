@@ -20,6 +20,9 @@ test('schema check detects missing runtime columns without changing saved data',
     assert.equal((await one<{name:string}>("SELECT name FROM users WHERE id='check-patient'"))?.name,'Preserved patient');
     await run("ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''");
     assert.equal((await verifyDatabaseSchema()).tables,16);
+    await run('ALTER TABLE invoices DROP COLUMN presentation_snapshot');
+    await assert.rejects(verifyDatabaseSchema(),/invoices\.presentation_snapshot/);
+    await run("ALTER TABLE invoices ADD COLUMN presentation_snapshot TEXT NOT NULL DEFAULT ''");
     await run('DROP INDEX service_names');
     await assert.rejects(verifyDatabaseSchema(),/index.service_names/);
     await run('ALTER TABLE appointments DROP COLUMN duration_minutes');

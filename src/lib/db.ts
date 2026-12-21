@@ -20,6 +20,7 @@ if (clinicalMode && process.env.NODE_ENV === "production" && !connectionString)
   throw new Error('Clinical production requires PostgreSQL.');
 if (deploymentTenant && !tenantIdPattern.test(deploymentTenant)) throw new Error('Invalid deployment tenant configuration.');
 export const tenantMode = Boolean(deploymentTenant);
+export const settingsConflictTarget = tenantMode ? '(tenant_id,key)' : '(key)';
 export const rateLimitConflict = deploymentTenant && connectionString ? 'tenant_id,key' : 'key';
 if (process.env.VERCEL && !connectionString) throw new Error('DATABASE_URL is required on Vercel.');
 types.setTypeParser(20, value => Number(value));
@@ -73,11 +74,13 @@ function sqlite() {
         throw new Error('Database tenant does not match the deployment configuration.');
       }
       db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
+      if (!db.prepare('PRAGMA table_info(invoices)').all().some(c => c.name === 'presentation_snapshot')) db.exec("ALTER TABLE invoices ADD COLUMN presentation_snapshot TEXT NOT NULL DEFAULT ''");
       store.sqlite = db;
       return db;
     }
     store.sqlite = db;
     store.sqlite.exec(sqliteSchema + careLinksSchema + physioSchema);
+    if (!store.sqlite.prepare('PRAGMA table_info(invoices)').all().some(c => c.name === 'presentation_snapshot')) store.sqlite.exec("ALTER TABLE invoices ADD COLUMN presentation_snapshot TEXT NOT NULL DEFAULT ''");
     repairCorruptedSchema(store.sqlite);
     if (store.sqlite.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'email' && c.notnull === 1)) {
       const db = store.sqlite;
@@ -246,7 +249,7 @@ const clinicalRevisionSchema = `CREATE TABLE IF NOT EXISTS clinical_revisions (
   id TEXT PRIMARY KEY, record_id TEXT NOT NULL, actor_id TEXT NOT NULL REFERENCES users(id),
   snapshot TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 )`;
-async function initializeBaseDatabase(){if(connectionString)await pool().query(postgresSchema + careLinksSchema + physioSchema + unavailableSchema + "ALTER TABLE unavailable_slots ADD COLUMN IF NOT EXISTS duration_minutes INTEGER NOT NULL DEFAULT 60;" + "ALTER TABLE users ADD COLUMN IF NOT EXISTS specialty TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS date_of_birth TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS gender TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_source TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS practitioner_logo TEXT NOT NULL DEFAULT ''; ALTER TABLE notes ADD COLUMN IF NOT EXISTS assessment_json TEXT NOT NULL DEFAULT ''; ALTER TABLE notes ALTER COLUMN appointment_id DROP NOT NULL; ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar TEXT NOT NULL DEFAULT ''; ALTER TABLE files ADD COLUMN IF NOT EXISTS appointment_id TEXT REFERENCES appointments(id); ALTER TABLE files ADD COLUMN IF NOT EXISTS document_type TEXT NOT NULL DEFAULT ''; ALTER TABLE files ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''; ALTER TABLE appointments ADD COLUMN IF NOT EXISTS updated_at TEXT NOT NULL DEFAULT ''; UPDATE appointments SET updated_at=created_at WHERE updated_at=''; ALTER TABLE appointments ALTER COLUMN updated_at SET DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'));");else sqlite();}
+async function initializeBaseDatabase(){if(connectionString)await pool().query(postgresSchema + careLinksSchema + physioSchema + unavailableSchema + "ALTER TABLE unavailable_slots ADD COLUMN IF NOT EXISTS duration_minutes INTEGER NOT NULL DEFAULT 60;" + "ALTER TABLE users ADD COLUMN IF NOT EXISTS specialty TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS date_of_birth TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS gender TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_source TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS practitioner_logo TEXT NOT NULL DEFAULT ''; ALTER TABLE notes ADD COLUMN IF NOT EXISTS assessment_json TEXT NOT NULL DEFAULT ''; ALTER TABLE notes ALTER COLUMN appointment_id DROP NOT NULL; ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar TEXT NOT NULL DEFAULT ''; ALTER TABLE files ADD COLUMN IF NOT EXISTS appointment_id TEXT REFERENCES appointments(id); ALTER TABLE files ADD COLUMN IF NOT EXISTS document_type TEXT NOT NULL DEFAULT ''; ALTER TABLE files ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''; ALTER TABLE invoices ADD COLUMN IF NOT EXISTS presentation_snapshot TEXT NOT NULL DEFAULT ''; ALTER TABLE appointments ADD COLUMN IF NOT EXISTS updated_at TEXT NOT NULL DEFAULT ''; UPDATE appointments SET updated_at=created_at WHERE updated_at=''; ALTER TABLE appointments ALTER COLUMN updated_at SET DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'));");else sqlite();}
 export async function initializeDatabase() {
   if (deploymentTenant) {
     await transaction(() => one("SELECT id FROM tenants"));

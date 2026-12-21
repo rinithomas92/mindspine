@@ -35,4 +35,9 @@ test('partial-hour blocks, authorization, atomic batches and booking conflicts',
  assert.equal((await all('SELECT id FROM unavailable_slots')).length,1);
  await run('DELETE FROM unavailable_slots');
  assert(await resolveBookingSlot(slot.id));
+ const longStart=new Date(start.getTime()+3*86400000).toISOString();
+ await saveUnavailability(clinician,{practitionerId:'c',slots:[{startsAt:longStart,durationMinutes:360}]});
+ assert.equal((await one<{duration_minutes:number}>('SELECT duration_minutes FROM unavailable_slots WHERE starts_at=?',longStart))?.duration_minutes,360);
+ const crossing=new Date(new Date(longStart).setUTCHours(16,0,0,0)).toISOString();
+ await assert.rejects(saveUnavailability(clinician,{practitionerId:'c',slots:[{startsAt:crossing,durationMinutes:360}]}),/selected day/);
 });

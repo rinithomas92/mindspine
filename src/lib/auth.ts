@@ -3,11 +3,12 @@ import { one, run, tenantMode } from "./db";
 import { clinicalMode } from "./clinical-access";
 import { persistSession, sessionAccountFilter, sessionDigest, sessionMaxAge } from "./sessions";
 import type { User } from "./types";
-export async function currentUser(): Promise<User | null> {
+export async function currentUser(includePending = false): Promise<User | null> {
     const token = (await cookies()).get("mindspine_session")?.value;
     if (!token)
         return null;
-    return (await one<User>("SELECT u.id,u.name,u.email,u.role,u.specialty,u.active,u.phone,u.date_of_birth,u.gender,u.referral_source,u.history,u.avatar,u.practitioner_logo,u.created_at FROM users u JOIN sessions s ON u.id=s.user_id WHERE s.token=? AND s.expires_at>? AND u.active=1" + (tenantMode ? " AND s.tenant_id=u.tenant_id" : "") + sessionAccountFilter, sessionDigest(token), Date.now()) ?? null);
+    const user = await one<User>("SELECT u.id,u.name,u.email,u.role,u.specialty,u.active,u.phone,u.date_of_birth,u.gender,u.referral_source,u.history,u.avatar,u.practitioner_logo,u.created_at,CASE WHEN u.password LIKE '!phonehash:%' THEN 1 ELSE 0 END must_change_password FROM users u JOIN sessions s ON u.id=s.user_id WHERE s.token=? AND s.expires_at>? AND u.active=1 AND u.password NOT LIKE '!phone:%'" + (tenantMode ? " AND s.tenant_id=u.tenant_id" : "") + sessionAccountFilter, sessionDigest(token), Date.now());
+    return user && (!user.must_change_password || includePending) ? user : null;
 }
 export async function requireUser() {
     const user = await currentUser();

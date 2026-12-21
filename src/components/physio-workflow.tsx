@@ -26,7 +26,7 @@ type TimelineItem = {
  withdrawn?: boolean;
 };
 
-export default function PhysioWorkflow({data, pending, fieldErrors, onSave, onDeleteRecord, onWithdrawRecord, onEvaluation, onHistory, onBook, onBilling}: {data: AppData; pending: boolean; fieldErrors?: FieldErrors; onSave: (payload: unknown) => Promise<boolean>; onDeleteRecord: (id: string) => void; onWithdrawRecord?: (id: string) => void; onEvaluation: () => void; onHistory: (patient: User) => void; onBook: () => void; onBilling: () => void}) {
+export default function PhysioWorkflow({data, pending, fieldErrors, onSave, onWithdrawRecord, onEvaluation, onHistory, onBook, onBilling}: {data: AppData; pending: boolean; fieldErrors?: FieldErrors; onSave: (payload: unknown) => Promise<boolean>; onWithdrawRecord?: (id: string) => void; onEvaluation: () => void; onHistory: (patient: User) => void; onBook: (patient: User) => void; onBilling: () => void}) {
  const patientView = data.user.role === 'patient';
  const validation = useFieldValidation();
  useValidationEffect(()=>{if(fieldErrors) validation.show(fieldErrors);},[fieldErrors]);
@@ -159,7 +159,7 @@ export default function PhysioWorkflow({data, pending, fieldErrors, onSave, onDe
   <div className="journey-actions">
    {editable && <button className="button primary" type="button" onClick={() => onHistory(patient)}><FileText size={16} />Review history &amp; documents</button>}
    {editable && <button className="button secondary" type="button" onClick={onEvaluation}><ClipboardList size={16} />New evaluation</button>}
-   <button className="button secondary" type="button" onClick={onBook}><CalendarDays size={16} />Book next visit</button>
+   <button className="button secondary" type="button" onClick={() => onBook(patient)}><CalendarDays size={16} />Book next visit</button>
    <button className="button secondary" type="button" onClick={onBilling}><CreditCard size={16} />Bills &amp; invoices</button>
   </div>
 
@@ -245,7 +245,6 @@ export default function PhysioWorkflow({data, pending, fieldErrors, onSave, onDe
       <small>{item.clinician}{item.withdrawn ? ' · Withdrawn from patient' : item.shared !== undefined ? (item.shared ? ' · Shared with patient' : ' · Clinical draft') : ''}</small>
       {item.printHref && <a href={item.printHref} target="_blank" rel="noreferrer" className="link-button">Print / PDF</a>}
       {editable && item.recordId && item.shared && onWithdrawRecord && <button type="button" className="link-button journey-timeline-delete" disabled={pending} onClick={() => { if (window.confirm('Withdraw this record from the patient portal?')) onWithdrawRecord(item.recordId!); }}>Withdraw</button>}
-      {editable && item.recordId && !item.withdrawn && !(item.shared && onWithdrawRecord) && <button type="button" className="link-button journey-timeline-delete" disabled={pending} onClick={() => { if (window.confirm('Delete this record? This cannot be undone.')) onDeleteRecord(item.recordId!); }}>Delete</button>}
      </div>
     </li>)}</ol> : <Empty title="No timeline records yet" description="Evaluations, visits and rehabilitation records will appear here as they are added." />}
    <button type="button" className="button secondary journey-view-all" onClick={() => onHistory(patient)}>View all records <ChevronRight size={15} /></button>

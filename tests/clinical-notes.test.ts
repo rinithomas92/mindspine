@@ -59,7 +59,9 @@ test('patient and note creation is atomic and grants only patient access',async(
  assert.equal((await one<{password:string}>('SELECT password FROM users WHERE id=?',offline.patientId))!.password,'!portal-disabled');
  const online=(await one<{password:string}>('SELECT password FROM users WHERE id=?',result.patientId))!;
  const {verifyPassword}=await import('../src/lib/password');
- assert(verifyPassword('DemoPassword1',online.password));
+ assert.match(online.password,/^!phonehash:/);
+ assert(verifyPassword('+919876543210',online.password.slice('!phonehash:'.length)));
+ assert(!verifyPassword('DemoPassword1',online.password));
 });
 test('rejects unrelated patients, mismatched visits and non-clinician authors',async()=>{
  await assert.rejects(saveClinicalNote(clinician,{...draft,patientId:'p2'}));

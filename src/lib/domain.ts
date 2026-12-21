@@ -4,6 +4,7 @@ import { clinicalMode } from "./clinical-access";
 import { hashPassword } from "./password";
 import { phoneInput, normalizePhone } from './phone';
 import {resolveService} from './services';
+import {invoiceSnapshot} from './invoice-templates';
 import {FieldError} from './field-errors';
 import {initialPassword} from './patient-input';
 import type { User, Appointment, Invoice } from "./types";
@@ -59,7 +60,7 @@ export async function book(user: User, slotId: string, patientId: string, servic
         if (conflicts.some((a) => new Date(a.starts_at).getTime() < slotEnd && new Date(a.starts_at).getTime() + a.duration_minutes * 60000 > new Date(slot.starts_at).getTime())) throw new FieldError("slotId", `${new Date(slot.starts_at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})} IST is already booked or overlaps an existing appointment for this patient or clinician. Refresh the calendar and choose another time.`);
         const appointmentId = id("APT");
         await run("INSERT INTO appointments(id,patient_id,practitioner_id,starts_at,duration_minutes,service,reason,amount) VALUES (?,?,?,?,?,?,?,?)", appointmentId, patientId, slot.practitioner_id, slot.starts_at, slot.duration_minutes, service.name, reason, service.amount);
-        await run("INSERT INTO invoices(id,patient_id,appointment_id,amount) VALUES (?,?,?,?)", id("INV"), patientId, appointmentId, service.amount);
+        await run("INSERT INTO invoices(id,patient_id,appointment_id,amount,presentation_snapshot) VALUES (?,?,?,?,?)", id("INV"), patientId, appointmentId, service.amount, JSON.stringify(await invoiceSnapshot(slot.practitioner_id)));
         if (user.role === "patient" || user.role === "admin")
             await run("INSERT INTO care_links(patient_id,clinician_id) VALUES (?,?) ON CONFLICT DO NOTHING", patientId, slot.practitioner_id);
         await notify(patientId, "Appointment confirmed", `Your ${service.name.toLowerCase()} is booked. Payment can be made at the clinic.`);
@@ -225,7 +226,7 @@ export async function settings() {
 export async function createManagedUser(actor: User, d: {name:string;email:string;role:'patient'|'psychologist'|'physiotherapist'|'admin';password:string;portalAccess?:boolean;phone:string;date_of_birth?:string;gender?:string;referral_source?:string;avatar?:string;practitioner_logo?:string}) {
     if (d.role === 'patient') d = {...d, phone: phoneInput.parse(d.phone)};
     else authorize(d.email, 'Email is required for staff accounts.');
-    if (!clinicalMode && (d.role !== 'patient' || d.portalAccess)) initialPassword.parse(d.password);
+    if (!clinicalMode && d.role !== 'patient') initialPassword.parse(d.password);
     authorize(actor.role === 'admin' || (actor.role === 'practitioner' && d.role === 'patient'), 'Only administrators can add staff. Clinicians may add patients.');
     return transaction(async () => {
         if (d.phone) {
@@ -238,7 +239,8 @@ export async function createManagedUser(actor: User, d: {name:string;email:strin
             : 'This email is already registered. Contact an administrator to manage the existing account.');
         const userId=id('USR');
         const clinical=['psychologist','physiotherapist'].includes(d.role);
-        await run('INSERT INTO users(id,name,email,role,password,phone,date_of_birth,gender,referral_source,specialty,avatar,practitioner_logo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',userId,d.name,d.email || null,clinical?'practitioner':d.role,(clinicalMode || (d.role === 'patient' && !d.portalAccess) ? '!portal-disabled' : hashPassword(d.password)),d.phone,d.date_of_birth ?? '',d.gender ?? '',d.referral_source ?? '',clinical?d.role:'',d.avatar ?? '',clinical ? (d.practitioner_logo ?? '') : '');
+        const storedPassword = clinicalMode || (d.role === 'patient' && !d.portalAccess) ? '!portal-disabled' : d.role === 'patient' ? `!phonehash:${hashPassword(d.phone)}` : hashPassword(d.password);
+        await run('INSERT INTO users(id,name,email,role,password,phone,date_of_birth,gender,referral_source,specialty,avatar,practitioner_logo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',userId,d.name,d.email || null,clinical?'practitioner':d.role,storedPassword,d.phone,d.date_of_birth ?? '',d.gender ?? '',d.referral_source ?? '',clinical?d.role:'',d.avatar ?? '',clinical ? (d.practitioner_logo ?? '') : '');
         if(actor.role==='practitioner')await run('INSERT INTO care_links(patient_id,clinician_id) VALUES (?,?)',userId,actor.id);
         await audit(actor.id,'user.created',userId);
         return userId;

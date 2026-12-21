@@ -90,12 +90,13 @@ GRANT SELECT ON public.users, public.sessions, public.slots, public.unavailable_
 GRANT INSERT ON public.users, public.sessions, public.slots, public.unavailable_slots,
     public.appointments, public.notes, public.invoices, public.notifications, public.files,
     public.audit, public.rate_limits, public.care_links, public.physio_records, public.services,
-    public.service_catalogs, public.clinical_revisions TO mindspine_staging_app;
+    public.service_catalogs, public.clinical_revisions, public.settings TO mindspine_staging_app;
 GRANT UPDATE ON public.users, public.appointments, public.notes, public.invoices,
     public.notifications, public.files, public.settings, public.rate_limits, public.physio_records,
     public.services TO mindspine_staging_app;
 GRANT DELETE ON public.sessions, public.slots, public.unavailable_slots, public.appointments,
-    public.notes, public.invoices, public.notifications, public.rate_limits, public.physio_records
+    public.notes, public.invoices, public.notifications, public.rate_limits, public.physio_records,
+    public.settings
     TO mindspine_staging_app;
 GRANT USAGE ON SEQUENCE public.audit_sequence_seq TO mindspine_staging_app;
 ```
