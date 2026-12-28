@@ -5,6 +5,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type RGB }
 import { evaluationGroups, readAssessment, type Assessment } from './assessment';
 import { physioInput, physioTitle, type PhysioRecord } from './physio';
 import type { ClinicalNote, Invoice } from './types';
+import {defaultInvoicePresentation,type InvoicePresentation} from './invoice-templates';
 
 type Field = { label: string; value: string };
 type Section = { title: string; fields: Field[]; columns: number };
@@ -345,7 +346,7 @@ export async function renderCareReport(report: CareReport, clinic: { address?: s
   return { bytes: await pdf.save(), pageCount: total, textBoxes: boxes };
 }
 
-export async function renderInvoiceReport(invoice: Invoice, clinic: { address?: string; clinicName?: string; logo?: string }) {
+export async function renderInvoiceReport(invoice: Invoice, clinic: { address?: string; clinicName?: string; logo?: string }, presentation:InvoicePresentation=defaultInvoicePresentation) {
   const pdf = await PDFDocument.create();
   pdf.registerFontkit(fontkit);
   const [regularBytes, boldBytes] = await Promise.all([
@@ -364,6 +365,9 @@ export async function renderInvoiceReport(invoice: Invoice, clinic: { address?: 
     { label: 'Service', value: invoice.service }, { label: 'Appointment ID', value: invoice.appointment_id },
     { label: 'Created', value: reportDate(invoice.created_at, true) },
     ...(invoice.payment_reference ? [{ label: 'Payment Reference', value: invoice.payment_reference }] : []),
+    ...(invoice.payment_date ? [{ label: 'Payment Date', value: reportDate(invoice.payment_date) }] : []),
+    ...(invoice.refund_reference ? [{ label: 'Refund Reference', value: invoice.refund_reference }] : []),
+    ...(invoice.refund_date ? [{ label: 'Refund Date', value: reportDate(invoice.refund_date) }] : []),
   ];
   const boxes: ReportTextBox[] = [];
   let page: PDFPage, y = 0;
@@ -403,12 +407,14 @@ export async function renderInvoiceReport(invoice: Invoice, clinic: { address?: 
     y += 22;
   }
   newPage();
-  lines(['Invoice Receipt'], M, y, 25, display, reportTheme.forest, 29);
-  y += 34;
-  text('Payment record for clinic services', M, y, 10, font, reportTheme.muted);
-  y += 26;
-  text(clinic.address || clinic.clinicName || '', M, y + 7, 9, font, reportTheme.muted);
+  const titleLines=wrapReportText(presentation.title,display,25,CW);
+  lines(titleLines, M, y, 25, display, reportTheme.forest, 29);
+  y += titleLines.length*29+5;
+  if(presentation.subtitle){const subtitleLines=wrapReportText(presentation.subtitle,font,10,CW);lines(subtitleLines,M,y,10,font,reportTheme.muted);y+=subtitleLines.length*14+12;}
   const statusWidth = bold.widthOfTextAtSize(status, 9) + 24;
+  const brandWidth=CW-statusWidth-16;
+  if(clinic.clinicName){const nameLines=wrapReportText(clinic.clinicName,bold,10,brandWidth);lines(nameLines,M,y,10,bold,reportTheme.forest);y+=nameLines.length*14;}
+  if(clinic.address){const addressLines=wrapReportText(clinic.address,font,9,brandWidth);lines(addressLines,M,y,9,font,reportTheme.muted);y+=addressLines.length*13;}
   rect(W - M - statusWidth, y, statusWidth, 27, statusFill);
   text(status, W - M - statusWidth + 12, y + 7, 9, bold, reportTheme.forest);
   y += 41;
@@ -419,21 +425,29 @@ export async function renderInvoiceReport(invoice: Invoice, clinic: { address?: 
   text(amount, M + PAD, y + 31, 23, bold, reportTheme.forest);
   text(status === 'Paid' ? 'Payment recorded' : 'Payment status recorded by clinic staff', M + PAD, y + 67, 9, font, reportTheme.muted);
   y += summaryHeight + 28;
-  text('Payment Details', M, y, 12, bold, reportTheme.forest);
-  y += 24;
-  const paymentFields = [{ label: 'Status', value: status }, { label: 'Reference', value: invoice.payment_reference || 'Not recorded' }];
-  for (const [index, field] of paymentFields.entries()) {
-    const x = M + index * (CW / 2);
-    rect(x, y, CW / 2, 58, field.label === 'Status' ? statusFill : reportTheme.white);
-    text(field.label, x + PAD, y + PAD, 8, bold, reportTheme.green);
-    lines(wrapReportText(field.value, font, BODY, CW / 2 - PAD * 2), x + PAD, y + PAD + 19);
+  if(presentation.showPaymentDetails){
+    text('Payment Details', M, y, 12, bold, reportTheme.forest);
+    y += 24;
+    const paymentFields = [{ label: 'Status', value: status }, { label: 'Reference', value: invoice.payment_reference || 'Not recorded' }];
+    for (const [index, field] of paymentFields.entries()) {
+      const x = M + index * (CW / 2);
+      rect(x, y, CW / 2, 58, field.label === 'Status' ? statusFill : reportTheme.white);
+      text(field.label, x + PAD, y + PAD, 8, bold, reportTheme.green);
+      lines(wrapReportText(field.value, font, BODY, CW / 2 - PAD * 2), x + PAD, y + PAD + 19);
+    }
+    y+=70;
+  }
+  if(presentation.footerNote){
+    const noteLines=wrapReportText(presentation.footerNote,font,9,CW);
+    if(y+noteLines.length*13>H-58){newPage();y=100;}
+    lines(noteLines,M,y,9,font,reportTheme.muted,13);
   }
   const total = pdf.getPageCount();
   pdf.getPages().forEach((p, index) => {
     page = p;
     page.drawLine({ start: { x: M, y: 44 }, end: { x: W - M, y: 44 }, thickness: .6, color: reportTheme.line });
     const center = `Page ${index + 1} of ${total}`, right = 'Confidential payment document';
-    text('MindSpine', M, H - 32, 8, font, reportTheme.muted, 'footer');
+    text(wrapReportText(clinic.clinicName || 'MindSpine',font,8,CW/3)[0], M, H - 32, 8, font, reportTheme.muted, 'footer');
     text(center, (W - font.widthOfTextAtSize(center, 8)) / 2, H - 32, 8, font, reportTheme.muted, 'footer');
     text(right, W - M - font.widthOfTextAtSize(right, 8), H - 32, 8, font, reportTheme.muted, 'footer');
   });

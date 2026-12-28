@@ -1,18 +1,33 @@
-.list { display: grid; gap: 10px; margin-bottom: 12px; }
+.container { gap: 10px; padding: 16px !important; }
+.list { display: grid; margin-bottom: 10px; }
 .row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 12px; border: 1px solid #d9e2de; border-radius: 10px; }
-.service { display: grid; flex: 1; min-width: 0; gap: 4px; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
-.service small, .hint { display: block; color: #64758a; font-size: 12px; margin-top: 4px; }
-.edit { flex-shrink: 0; width: 32px; height: 32px; border: 1px solid #d9e2de; border-radius: 8px; color: #007f62; }
+.list .row { display: grid; grid-template-columns: minmax(0, 1fr) 40px 32px; gap: 12px; padding: 10px 4px; border: 0; border-bottom: 1px solid #e4ebe6; border-radius: 0; }
+.service { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
+.service small, .hint { display: block; color: #64758a; font-size: 12px; }
+.service small { white-space: nowrap; }
+.edit { flex-shrink: 0; width: 32px; height: 32px; border: 0; border-radius: 8px; color: #007f62; }
+.actions { display: flex; justify-content: flex-end; }
 .fields { display: grid; gap: 16px; }
 .fields label { display: block; }
 .fields label > span[aria-hidden="true"] { display: inline; }
-.header { width: 100%; margin-bottom: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.header[aria-expanded="true"] { margin-bottom: 18px; }
 .heading { flex: 1; min-width: 0; }
-.title { display: block; font-size: 20px; font-weight: 700; }
-.description { display: block; margin-top: 4px; font-size: 14px; color: #64758a; }
-.chevron { flex-shrink: 0; margin-left: auto; color: #007f62; }
-.header:focus-visible { outline: 2px solid #007f62; outline-offset: 6px; border-radius: 8px; }
 .overlay { position: fixed; inset: 0; margin: auto; padding: 0; border: 0; border-radius: 22px; background: transparent; width: min(760px, calc(100vw - 24px)); max-height: 92dvh; overflow: auto; }
 .overlay::backdrop { background: rgba(18,35,30,.42); }
 .overlay .surface { width: 100%; max-height: none; }
+.managerCard { grid-template-rows: auto 1fr; align-items: start; gap: 12px; }
+.managerCard > :global(.button) { justify-self: end; align-self: end; width: auto; }
+.managerModal { width: min(720px, calc(100vw - 32px)); }
+.list .invoiceRow { grid-template-columns: minmax(0,1fr) 32px 32px 32px auto; }
+.invoiceRow > :global(.button) { white-space: nowrap; }
+.templateFields { display: grid; gap: 12px; margin-bottom: 16px; }
+.templateFields label { display: grid; gap: 5px; }
+.templateFields input, .templateFields textarea { width: 100%; }
+.templateFields .templateOption { display: flex; align-items: center; gap: 8px; }
+.templateOption input { width: auto; }
+.managerModal .actions { gap: 8px; flex-wrap: wrap; }
+@media (max-width: 600px) {
+ .list .row { grid-template-columns: minmax(0, 1fr) 40px 32px; gap: 8px; }
+ .service { gap: 6px; font-size: 13px; }
+ .list .invoiceRow { grid-template-columns: minmax(0,1fr) repeat(3,32px); }
+ .invoiceRow > :global(.button) { grid-column: 1 / -1; justify-self: end; }
+}

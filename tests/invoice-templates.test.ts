@@ -1,0 +1,63 @@
+import {after,test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import type {User} from '../src/lib/types';
+
+delete process.env.DATABASE_URL;delete process.env.VERCEL;delete process.env.MINDSPINE_TENANT_ID;
+process.env.MINDSPINE_CLINICAL_MODE='false';
+const directory=mkdtempSync(join(tmpdir(),'mindspine-invoice-templates-'));
+process.env.DATABASE_PATH=join(directory,'test.sqlite');
+const {one,run,closeDatabase}=await import('../src/lib/db');
+const {saveInvoiceTemplate,deleteInvoiceTemplate,listInvoiceTemplates,selectDefaultInvoiceTemplate,defaultInvoiceTemplateId,invoiceSnapshot,parseInvoiceSnapshot}=await import('../src/lib/invoice-templates');
+after(async()=>{await closeDatabase();rmSync(directory,{recursive:true,force:true});});
+
+test('invoice templates are owned and new invoice presentation is snapshotted',async()=>{
+  await run("INSERT INTO users(id,name,email,password,role,specialty) VALUES ('doctor','Doctor','doctor@example.test','hash','practitioner','physiotherapist'),('other','Other','other@example.test','hash','practitioner','physiotherapist'),('patient','Patient','patient@example.test','hash','patient','')");
+  const doctor=(await one<User>("SELECT * FROM users WHERE id='doctor'"))!,other=(await one<User>("SELECT * FROM users WHERE id='other'"))!;
+  const draft={name:'Clean',title:'Clinic Invoice',subtitle:'Thank you',footerNote:'Keep for your records',showPaymentDetails:false};
+  const templateId=await saveInvoiceTemplate(doctor,draft);
+  assert.equal((await listInvoiceTemplates(other)).length,0);
+  await assert.rejects(saveInvoiceTemplate(other,{...draft,id:templateId}),/unavailable/);
+  await assert.rejects(deleteInvoiceTemplate(other,templateId),/unavailable/);
+  await assert.rejects(selectDefaultInvoiceTemplate(other,templateId),/unavailable/);
+  await selectDefaultInvoiceTemplate(doctor,templateId);
+  assert.equal(await defaultInvoiceTemplateId(doctor),templateId);
+  await run("UPDATE settings SET value='Original Clinic' WHERE key='clinicName'");
+  const original=await invoiceSnapshot(doctor.id);
+  assert.equal(original.presentation.title,'Clinic Invoice');
+  assert.equal(original.clinicName,'Original Clinic');
+  assert.match(original.logo,/^data:image\/png;base64,/);
+  const stored=JSON.stringify(original);
+  const {ensureServices,resolveService}=await import('../src/lib/services');
+  const {book}=await import('../src/lib/domain');
+  await ensureServices(doctor.id);
+  const service=await resolveService(doctor.id,'Initial consultation');
+  await run('INSERT INTO slots(id,practitioner_id,starts_at,duration_minutes) VALUES (?,?,?,?)','invoice-slot',doctor.id,new Date(Date.now()+10*86400000).toISOString(),60);
+  const patient=(await one<User>("SELECT * FROM users WHERE id='patient'"))!;
+  const appointmentId=await book(patient,'invoice-slot',patient.id,service.id,'');
+  const saved=(await one<{presentation_snapshot:string}>('SELECT presentation_snapshot FROM invoices WHERE appointment_id=?',appointmentId))!;
+  assert.equal(parseInvoiceSnapshot(saved.presentation_snapshot)?.presentation.title,'Clinic Invoice');
+  await saveInvoiceTemplate(doctor,{...draft,id:templateId,title:'New Heading'});
+  await run("UPDATE settings SET value='Renamed Clinic' WHERE key='clinicName'");
+  await run("UPDATE users SET practitioner_logo='data:image/png;base64,NEW' WHERE id='doctor'");
+  assert.equal(parseInvoiceSnapshot(stored)?.presentation.title,'Clinic Invoice');
+  assert.equal(parseInvoiceSnapshot(stored)?.clinicName,'Original Clinic');
+  assert.equal(parseInvoiceSnapshot(stored)?.logo,original.logo);
+  assert.equal(parseInvoiceSnapshot(saved.presentation_snapshot)?.clinicName,'Original Clinic');
+  assert.equal(parseInvoiceSnapshot(''),null);
+  await deleteInvoiceTemplate(doctor,templateId);
+  assert.equal(await defaultInvoiceTemplateId(doctor),'');
+  assert.equal((await listInvoiceTemplates(doctor)).length,0);
+});
+
+test('invoice PDF keeps required billing fields while presentation sections vary',async()=>{
+  const {renderInvoiceReport}=await import('../src/lib/care-report');
+  const sample={id:'INV-CHECK',patient_id:'patient',appointment_id:'APT-CHECK',patient:'Sample Patient',service:'Consultation',amount:45000,status:'paid' as const,payment_reference:'REF-CHECK',created_at:'2026-12-20 10:00:00'};
+  const output=await renderInvoiceReport(sample,{clinicName:'Example Clinic',address:'Example Address'},{title:'Custom Invoice',subtitle:'For your records',footerNote:'Thank you',showPaymentDetails:false});
+  const content=output.textBoxes.map(box=>box.text).join(' ');
+  for(const required of ['Example Clinic','Example Address','Custom Invoice','INV-CHECK','Sample Patient','Consultation','APT-CHECK','INR 450.00','Paid','REF-CHECK','Thank you'])assert.ok(content.includes(required),required);
+  assert.ok(!content.includes('Payment Details'));
+  assert.ok(output.bytes.length>1000);
+});

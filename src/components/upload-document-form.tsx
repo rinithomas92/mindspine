@@ -5,11 +5,11 @@ import {Search, Upload, FileText, X as XIcon, ChevronRight} from 'lucide-react';
 import {date, time, Avatar} from "./ui";
 import type {Appointment, User} from "@/lib/types";
 
-const MAX_SIZE = 5 * 1024 * 1024;
 const ACCEPT = "application/pdf,image/jpeg,image/png";
 const ACCEPTED_TYPES = new Set(ACCEPT.split(","));
 
-export default function UploadDocumentForm({patients,appointments = [],patientCode,defaultPatientId,onDone,onCancel}:{
+export default function UploadDocumentForm({clinical,patients,appointments = [],patientCode,defaultPatientId,onDone,onCancel}:{
+ clinical: boolean;
  patients: User[];
  appointments?: Appointment[];
  patientCode: (p: User) => string;
@@ -17,6 +17,7 @@ export default function UploadDocumentForm({patients,appointments = [],patientCo
  onDone: () => void;
  onCancel: () => void;
 }) {
+ const maxSize = clinical ? 4 : 5;
  const [patientId,setPatientId] = useState(defaultPatientId || "");
  const [patientQuery,setPatientQuery] = useState(() => patients.find(p => p.id === defaultPatientId)?.name || "");
  const patientMatches = useMemo(() => {
@@ -44,9 +45,9 @@ export default function UploadDocumentForm({patients,appointments = [],patientCo
    validation.show({file:'Only PDF, JPG, and PNG files are supported.'});
    return;
   }
-  if (f.size > MAX_SIZE) {
+  if (f.size > maxSize * 1024 * 1024) {
    setFile(null);
-   validation.show({file:'Choose a file up to 5 MB.'});
+   validation.show({file:`Choose a file up to ${maxSize} MB.`});
    return;
   }
   validation.clear("file");
@@ -63,7 +64,7 @@ export default function UploadDocumentForm({patients,appointments = [],patientCo
   if (!patientId) { validation.show({patientId:'Select a patient.'}); return; }
   if (documentType === "Other" && !otherType.trim()) { validation.show({documentType:'Enter the document type.'}); return; }
   if (!file) { validation.show({file:'Choose a file to upload.'}); return; }
-  if (file.size > MAX_SIZE) { validation.show({file:'Choose a file up to 5 MB.'}); return; }
+  if (file.size > maxSize * 1024 * 1024) { validation.show({file:`Choose a file up to ${maxSize} MB.`}); return; }
   submittingRef.current = true;
   setPending(true);
   try {
@@ -136,7 +137,7 @@ export default function UploadDocumentForm({patients,appointments = [],patientCo
     <Upload size={26}/>
     <strong>Drag and drop a file here</strong>
     <span>or click to browse</span>
-    <small>Supports PDF, JPG, PNG (Max 5 MB)</small>
+    <small>Supports PDF, JPG, PNG (Max {maxSize} MB)</small>
     {validation.error("file")}
    </div>
 

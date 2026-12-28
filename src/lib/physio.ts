@@ -24,6 +24,7 @@ export const physioInput = z.object({
 });
 export type PhysioInput = z.infer<typeof physioInput>;
 export type PhysioRecord = {
+  withdrawn?: number;
   id:string; patient_id:string; practitioner_id:string; assessment_id:string;
   kind:PhysioInput['kind']; payload:string; published:number; created_at:string;
   patient:string; practitioner:string;

@@ -12,6 +12,7 @@ const {physioInput,physioLines}=await import('../src/lib/physio');
 import type {User} from '../src/lib/types';
 for(const [id,role,specialty] of [['p','patient',''],['other','patient',''],['c','practitioner','physiotherapist'],['c2','practitioner','physiotherapist'],['psych','practitioner','psychologist'],['admin','admin','']])await run('INSERT INTO users(id,name,email,password,role,specialty) VALUES (?,?,?,?,?,?)',id,id,id+'@example.test','unused',role,specialty);
 const user=async(id:string)=>(await one<User>('SELECT * FROM users WHERE id=?',id))!;
+await run("INSERT INTO care_links(patient_id,clinician_id) VALUES ('p','c')");
 await run("INSERT INTO appointments(id,patient_id,practitioner_id,starts_at,service,amount) VALUES ('a','p','c','2026-10-01T10:00:00.000Z','Physiotherapy session',100000)");
 for(const type of ['physiotherapy','chiropractic'])await run('INSERT INTO notes(id,patient_id,practitioner_id,appointment_id,diagnosis,notes,plan,assessment_json,published) VALUES (?,?,?,?,?,?,?,?,?)',type,'p','c','a','summary','complaint','plan',JSON.stringify({type,fields:{evaluationDate:'2026-10-01'},progress:[]}),type==='chiropractic'?1:0);
 const plan={assessmentId:'chiropractic',kind:'plan',date:'2026-10-06',goals:'Walk comfortably',interventions:'Exercise',frequency:'Weekly',published:true};

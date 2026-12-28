@@ -18,7 +18,7 @@ test('email-free patients have distinct normalized phone identities and password
  for(const phone of ['9876543210','+44 7700 900123']) {
   const id=await createManagedUser(actor,{name:'Patient',email:'',phone,password:'Secure123',role:'patient',portalAccess:true});
   const row=(await one<User & {password:string}>('SELECT * FROM users WHERE id=?',id))!;
-  assert.equal(row.email,''); assert.equal(row.phone,phoneInput.parse(phone)); assert(verifyPassword('Secure123',row.password));
+  assert.equal(row.email,''); assert.equal(row.phone,phoneInput.parse(phone)); assert.match(row.password,/^!phonehash:/); assert(verifyPassword(row.phone,row.password.slice('!phonehash:'.length))); assert(!verifyPassword('Secure123',row.password));
   assert.equal(authInput.parse({register:false,email:phone,password:'Secure123'}).email,row.phone);
  }
  await assert.rejects(()=>createManagedUser(actor,{name:'Duplicate',email:'',phone:'+919876543210',password:'Secure123',role:'patient'}),/already registered/);
@@ -27,7 +27,9 @@ test('email-free patients have distinct normalized phone identities and password
  assert.equal(disabled.password,'!portal-disabled');
  assert(!verifyPassword('',disabled.password));
  assert(!verifyPassword('Secure123',disabled.password));
- await assert.rejects(()=>createManagedUser(actor,{name:'Weak password',email:'',phone:'+919876543212',password:'short',role:'patient',portalAccess:true}),/at least 8/);
+ const phoneCredentialId=await createManagedUser(actor,{name:'Phone credential',email:'',phone:'+919876543212',password:'short',role:'patient',portalAccess:true});
+ assert.match((await one<{password:string}>('SELECT password FROM users WHERE id=?',phoneCredentialId))!.password,/^!phonehash:/);
+ await assert.rejects(()=>createManagedUser(actor,{name:'Weak staff',email:'weak@example.test',phone:'',password:'short',role:'admin'}),/at least 8/);
  assert(!phoneInput.safeParse('').success); assert(!phoneInput.safeParse('+91').success);
  assert.equal(authInput.parse({register:false,email:'ADMIN@example.test',password:'Secure123'}).email,'admin@example.test');
  await closeDatabase();

@@ -5,12 +5,23 @@ import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { Pool, types, type PoolClient } from 'pg';
 import { sqliteSchema, postgresSchema, careLinksSchema, physioSchema, unavailableSchema } from './schema';
+import { tenantIdPattern, tenantPrincipals, tenantTables } from './tenant-schema';
 import {identifierIndexes, planIdentifierMigration} from './login-identifiers';
 
 // Never use ephemeral filesystem storage on Vercel.
 const databaseUrl = process.env.DATABASE_URL ? new URL(process.env.DATABASE_URL) : undefined;
 if (databaseUrl?.searchParams.get('sslmode') === 'require') databaseUrl.searchParams.set('sslmode', 'verify-full');
 const connectionString = databaseUrl?.toString();
+// During compatibility rollout a trusted deployment selects exactly one clinic.
+const deploymentTenant = process.env.MINDSPINE_TENANT_ID;
+const clinicalMode = process.env.MINDSPINE_CLINICAL_MODE === "true";
+if (clinicalMode && deploymentTenant) throw new Error('Single-practice clinical mode requires a separate, legacy-schema database.');
+if (clinicalMode && process.env.NODE_ENV === "production" && !connectionString)
+  throw new Error('Clinical production requires PostgreSQL.');
+if (deploymentTenant && !tenantIdPattern.test(deploymentTenant)) throw new Error('Invalid deployment tenant configuration.');
+export const tenantMode = Boolean(deploymentTenant);
+export const settingsConflictTarget = tenantMode ? '(tenant_id,key)' : '(key)';
+export const rateLimitConflict = deploymentTenant && connectionString ? 'tenant_id,key' : 'key';
 if (process.env.VERCEL && !connectionString) throw new Error('DATABASE_URL is required on Vercel.');
 types.setTypeParser(20, value => Number(value));
 type Store = { pool?: Pool; sqlite?: DatabaseSync; queue: Promise<void>; context: AsyncLocalStorage<PoolClient | 'sqlite'> };
@@ -50,8 +61,26 @@ function sqlite() {
   if (!store.sqlite) {
     const path = resolve(/* turbopackIgnore: true */ process.env.DATABASE_PATH || './data/mindspine.sqlite');
     mkdirSync(dirname(path), { recursive: true });
-    store.sqlite = new DatabaseSync(path);
+    const db = new DatabaseSync(path);
+    if (!clinicalMode && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='clinical_revisions'").get()) {
+      db.close();
+      throw new Error('Clinical database requires clinical mode.');
+    }
+    const migrated = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tenants'").get();
+    if (migrated || deploymentTenant) {
+      const tenants = migrated ? db.prepare("SELECT id FROM tenants").all() : [];
+      if (!deploymentTenant || tenants.length !== 1 || tenants[0].id !== deploymentTenant) {
+        db.close();
+        throw new Error('Database tenant does not match the deployment configuration.');
+      }
+      db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
+      if (!db.prepare('PRAGMA table_info(invoices)').all().some(c => c.name === 'presentation_snapshot')) db.exec("ALTER TABLE invoices ADD COLUMN presentation_snapshot TEXT NOT NULL DEFAULT ''");
+      store.sqlite = db;
+      return db;
+    }
+    store.sqlite = db;
     store.sqlite.exec(sqliteSchema + careLinksSchema + physioSchema);
+    if (!store.sqlite.prepare('PRAGMA table_info(invoices)').all().some(c => c.name === 'presentation_snapshot')) store.sqlite.exec("ALTER TABLE invoices ADD COLUMN presentation_snapshot TEXT NOT NULL DEFAULT ''");
     repairCorruptedSchema(store.sqlite);
     if (store.sqlite.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'email' && c.notnull === 1)) {
       const db = store.sqlite;
@@ -91,6 +120,16 @@ function sqlite() {
       if (!store.sqlite.prepare('PRAGMA table_info(files)').all().some(c => c.name === column)) store.sqlite.exec(`ALTER TABLE files ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
     }
     if (!store.sqlite.prepare('PRAGMA table_info(files)').all().some(c => c.name === 'appointment_id')) store.sqlite.exec('ALTER TABLE files ADD COLUMN appointment_id TEXT REFERENCES appointments(id)');
+    if (clinicalMode) {
+      if (!db.prepare('PRAGMA table_info(files)').all().some(c => c.name === 'published'))
+        db.exec("ALTER TABLE files ADD COLUMN published INTEGER NOT NULL DEFAULT 0 CHECK(published IN (0,1))");
+      for (const field of ['payment_date', 'refund_date', 'refund_reference'])
+        if (!db.prepare('PRAGMA table_info(invoices)').all().some(c => c.name === field))
+          db.exec(`ALTER TABLE invoices ADD COLUMN ${field} TEXT NOT NULL DEFAULT ''`);
+      if (!db.prepare('PRAGMA table_info(physio_records)').all().some(c => c.name === 'withdrawn'))
+        db.exec("ALTER TABLE physio_records ADD COLUMN withdrawn INTEGER NOT NULL DEFAULT 0 CHECK(withdrawn IN (0,1))");
+      db.exec(clinicalRevisionSchema);
+    }
     if (!store.sqlite.prepare('PRAGMA table_info(appointments)').all().some(c => c.name === 'updated_at')) {
       // node:sqlite rejects a non-constant default (e.g. CURRENT_TIMESTAMP) on ALTER TABLE ADD COLUMN,
       // even though CREATE TABLE allows it — add with a constant default, then backfill.
@@ -100,6 +139,7 @@ function sqlite() {
     if (!store.sqlite.prepare('PRAGMA table_info(slots)').all().some(c => c.name === 'duration_minutes')) store.sqlite.exec("ALTER TABLE slots ADD COLUMN duration_minutes INTEGER NOT NULL DEFAULT 60");
     if (!store.sqlite.prepare('PRAGMA table_info(appointments)').all().some(c => c.name === 'duration_minutes')) store.sqlite.exec("ALTER TABLE appointments ADD COLUMN duration_minutes INTEGER NOT NULL DEFAULT 60");
   }
+  if (deploymentTenant) return store.sqlite;
   // Hot reload can retain the shared SQLite handle across module updates. Keep
   // this guard outside the initial-open block so newly added columns are also
   // applied to an already-open development database.
@@ -142,8 +182,13 @@ export function postgresSql(sql:string) {
 async function query(sql:string,args:SQLInputValue[]) {
   const active=store.context.getStore();
   if(connectionString){
-    const client=active&&active!=='sqlite'?active:pool();
-    return client.query(postgresSql(sql),args.map(v=>typeof v==='bigint'?v.toString():v instanceof Uint8Array?Buffer.from(v):v));
+    const values = args.map(v => typeof v === 'bigint' ? v.toString() : v instanceof Uint8Array ? Buffer.from(v) : v);
+    if (active && active !== 'sqlite') return active.query(postgresSql(sql), values);
+    return transaction(async () => {
+      const client = store.context.getStore();
+      if (!client || client === 'sqlite') throw new Error('Database transaction is unavailable.');
+      return client.query(postgresSql(sql), values);
+    });
   }
   const execute=async()=>{
     const stmt=sqlite().prepare(sql);
@@ -155,6 +200,30 @@ async function query(sql:string,args:SQLInputValue[]) {
 export async function all<T>(sql:string,...args:SQLInputValue[]):Promise<T[]> {return (await query(sql,args)).rows.map(row => Object.hasOwn(row, 'email') && row.email === null ? {...row, email: ''} : row) as T[];}
 export async function one<T>(sql:string,...args:SQLInputValue[]):Promise<T|undefined> {return (await all<T>(sql,...args))[0];}
 export async function run(sql:string,...args:SQLInputValue[]) {const result=await query(sql,args);return {changes:result.rowCount??0};}
+const databaseModeSql = "SELECT to_regclass('public.tenants') IS NOT NULL AS migrated, to_regclass('public.clinical_revisions') IS NOT NULL AS clinical";
+async function bindPostgresTenant(client: PoolClient) {
+  await client.query("SET LOCAL search_path TO public, pg_temp");
+  const { rows: [schema] } = await client.query(databaseModeSql);
+  if (schema.clinical !== clinicalMode)
+    throw new Error('Database clinical schema does not match the deployment configuration.');
+  if (schema.migrated !== tenantMode) throw new Error('Database tenant schema does not match the deployment configuration.');
+  if (!deploymentTenant) return;
+  const tables = ["tenants", ...tenantTables, ...tenantPrincipals];
+  const { rows: [role] } = await client.query(`
+    SELECT NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication)
+      AND pg_has_role(current_user,'mindspine_runtime','USAGE')
+      AND NOT has_schema_privilege(current_user,'public','CREATE')
+      AND (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+           WHERE n.nspname='public' AND c.relname=ANY($1) AND c.relrowsecurity AND c.relforcerowsecurity
+           AND NOT pg_has_role(current_user,c.relowner,'MEMBER'))=cardinality($1::text[]) AS restricted
+    FROM pg_roles WHERE rolname=current_user
+  `, [tables]);
+  if (!role.restricted) throw new Error('Database runtime role is not restricted for tenant access.');
+  await client.query("SELECT set_config('mindspine.tenant_id',$1,true)", [deploymentTenant]);
+  if (!(await client.query("SELECT 1 FROM tenants WHERE id=$1", [deploymentTenant])).rowCount)
+    throw new Error('Database tenant is unavailable.');
+}
+
 export async function transaction<T>(fn:()=>Promise<T>|T):Promise<T>{
   if(store.context.getStore())return await fn();
   if(!connectionString)return locked(async()=>{
@@ -166,6 +235,7 @@ export async function transaction<T>(fn:()=>Promise<T>|T):Promise<T>{
     const client=await pool().connect();
     try{
       await client.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+      await bindPostgresTenant(client);
       const value=await store.context.run(client,fn);
       await client.query('COMMIT');return value;
     }catch(error){
@@ -175,10 +245,30 @@ export async function transaction<T>(fn:()=>Promise<T>|T):Promise<T>{
     }finally{client.release();}
   }
 }
-async function initializeBaseDatabase(){if(connectionString)await pool().query(postgresSchema + careLinksSchema + physioSchema + unavailableSchema + "ALTER TABLE unavailable_slots ADD COLUMN IF NOT EXISTS duration_minutes INTEGER NOT NULL DEFAULT 60;" + "ALTER TABLE users ADD COLUMN IF NOT EXISTS specialty TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS date_of_birth TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS gender TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_source TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS practitioner_logo TEXT NOT NULL DEFAULT ''; ALTER TABLE notes ADD COLUMN IF NOT EXISTS assessment_json TEXT NOT NULL DEFAULT ''; ALTER TABLE notes ALTER COLUMN appointment_id DROP NOT NULL; ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar TEXT NOT NULL DEFAULT ''; ALTER TABLE files ADD COLUMN IF NOT EXISTS appointment_id TEXT REFERENCES appointments(id); ALTER TABLE files ADD COLUMN IF NOT EXISTS document_type TEXT NOT NULL DEFAULT ''; ALTER TABLE files ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''; ALTER TABLE appointments ADD COLUMN IF NOT EXISTS updated_at TEXT NOT NULL DEFAULT ''; UPDATE appointments SET updated_at=created_at WHERE updated_at=''; ALTER TABLE appointments ALTER COLUMN updated_at SET DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'));");else sqlite();}
+const clinicalRevisionSchema = `CREATE TABLE IF NOT EXISTS clinical_revisions (
+  id TEXT PRIMARY KEY, record_id TEXT NOT NULL, actor_id TEXT NOT NULL REFERENCES users(id),
+  snapshot TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`;
+async function initializeBaseDatabase(){if(connectionString)await pool().query(postgresSchema + careLinksSchema + physioSchema + unavailableSchema + "ALTER TABLE unavailable_slots ADD COLUMN IF NOT EXISTS duration_minutes INTEGER NOT NULL DEFAULT 60;" + "ALTER TABLE users ADD COLUMN IF NOT EXISTS specialty TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS date_of_birth TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS gender TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_source TEXT NOT NULL DEFAULT ''; ALTER TABLE users ADD COLUMN IF NOT EXISTS practitioner_logo TEXT NOT NULL DEFAULT ''; ALTER TABLE notes ADD COLUMN IF NOT EXISTS assessment_json TEXT NOT NULL DEFAULT ''; ALTER TABLE notes ALTER COLUMN appointment_id DROP NOT NULL; ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar TEXT NOT NULL DEFAULT ''; ALTER TABLE files ADD COLUMN IF NOT EXISTS appointment_id TEXT REFERENCES appointments(id); ALTER TABLE files ADD COLUMN IF NOT EXISTS document_type TEXT NOT NULL DEFAULT ''; ALTER TABLE files ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''; ALTER TABLE invoices ADD COLUMN IF NOT EXISTS presentation_snapshot TEXT NOT NULL DEFAULT ''; ALTER TABLE appointments ADD COLUMN IF NOT EXISTS updated_at TEXT NOT NULL DEFAULT ''; UPDATE appointments SET updated_at=created_at WHERE updated_at=''; ALTER TABLE appointments ALTER COLUMN updated_at SET DEFAULT (to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'));");else sqlite();}
 export async function initializeDatabase() {
+  if (deploymentTenant) {
+    await transaction(() => one("SELECT id FROM tenants"));
+    return;
+  }
+  if (connectionString) {
+    const { rows: [schema] } = await pool().query(databaseModeSql + ", current_schema() AS schema_name");
+    if (schema.schema_name !== "public") throw new Error('Database migration requires the public application schema.');
+    if (schema.clinical && !clinicalMode) throw new Error('Clinical database requires clinical mode.');
+    if (schema.migrated) throw new Error('Use a tenant-bound runtime for the migrated database.');
+  }
   await initializeBaseDatabase();
   if (!connectionString) return;
+  if (clinicalMode) await pool().query(
+    "ALTER TABLE files ADD COLUMN IF NOT EXISTS published INTEGER NOT NULL DEFAULT 0 CHECK(published IN (0,1));" +
+    "ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payment_date TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS refund_date TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS refund_reference TEXT NOT NULL DEFAULT '';" +
+    "ALTER TABLE physio_records ADD COLUMN IF NOT EXISTS withdrawn INTEGER NOT NULL DEFAULT 0 CHECK(withdrawn IN (0,1));" +
+    clinicalRevisionSchema
+  );
   await transaction(async () => {
     await query('LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE',[]);
     const rows = await all<Parameters<typeof planIdentifierMigration>[0][number]>('SELECT id,role,phone,email FROM users');

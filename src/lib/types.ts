@@ -1,6 +1,7 @@
 export type Role = "patient" | "practitioner" | "admin";
 export type User = {
     portal_access?: number;
+    must_change_password?: number;
     id: string;
     name: string;
     email: string;
@@ -55,6 +56,10 @@ export type Invoice = {
     amount: number;
     status: "unpaid" | "paid" | "refunded" | "void";
     payment_reference: string;
+    payment_date?: string;
+    refund_date?: string;
+    refund_reference?: string;
+    presentation_snapshot?: string;
     created_at: string;
 };
 export type Notification = {
@@ -74,6 +79,8 @@ export type Slot = {
     booked: number;
 };
 export type FileRecord = {
+    published?: number;
+    uploader_id?: string;
     id: string;
     patient_id: string;
     name: string;
@@ -94,6 +101,9 @@ export type Audit = {
 };
 export type AppData = {
     services: import('./services').Service[];
+    careRecordTemplates: import('./care-record-templates').CareRecordTemplate[];
+    invoiceTemplates: import('./invoice-templates').InvoiceTemplate[];
+    defaultInvoiceTemplateId: string;
     physioRecords: import("./physio").PhysioRecord[];
     generatedAt: string;
     user: User;
@@ -105,6 +115,8 @@ export type AppData = {
     invoices: Invoice[];
     notifications: Notification[];
     slots: Slot[];
+    occupiedPeriods: {practitioner_id:string;starts_at:string;duration_minutes:number}[];
+    explicitSlots: Slot[];
     unavailableSlots: Slot[];
     files: FileRecord[];
     audits: Audit[];
@@ -112,6 +124,11 @@ export type AppData = {
         clinicName: string;
         address: string;
         cancellationHours: number;
+        workingStart: string;
+        workingEnd: string;
+        workingDays: string;
+        bookingHorizon: number;
     };
+    practitionerSchedules: Record<string, {workingStart:string;workingEnd:string;workingDays:string;bookingHorizon:string}>;
     demo: boolean;
 };
