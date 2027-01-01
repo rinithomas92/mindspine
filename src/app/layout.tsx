@@ -8,6 +8,7 @@ import "@fontsource/manrope/600.css";
 import "@fontsource/manrope/700.css";
 import "@fontsource/manrope/800.css";
 import "./globals.css";
+import "./professional.css";
 export const metadata: Metadata = {
     title: "MindSpine — Care, connected",
     description: "Your workspace for appointments, care records, and a healthier tomorrow.",

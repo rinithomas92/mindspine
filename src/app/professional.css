@@ -1,0 +1,147 @@
+/* Shared visual system for the clinical workspace. Kept after legacy screen styles. */
+:root {
+  --bg: #f4f6f8;
+  --paper: #ffffff;
+  --text: #20313e;
+  --muted: #617482;
+  --line: #e2e8ed;
+  --green: #147568;
+  --green-dark: #105d53;
+  --mint: #eaf5f2;
+  --radius: 12px;
+  --surface-primary: #ffffff;
+  --card-border: #e2e8ed;
+  --card-shadow: 0 2px 6px rgb(20 42 55 / 3%);
+}
+body { background: var(--bg); color: var(--text); }
+button, input, select, textarea { font-family: inherit; }
+:where(button, a, input, select, textarea):focus-visible { outline: 3px solid #71b9ad; outline-offset: 3px; }
+.app-shell { background: var(--bg); }
+.app-shell .main-shell, .app-shell .main-content { background: transparent; }
+.app-shell .main-content::before,
+.app-shell .sidebar::before, .app-shell .sidebar::after,
+.app-shell .panel::before, .app-shell .panel::after,
+.app-shell .stat-card::before, .app-shell .stat-card::after { display: none; }
+.app-shell .sidebar { background: #fff; border-right: 1px solid var(--line); box-shadow: none; }
+.app-shell .sidebar nav button { color: #526572; border-radius: 8px; font-size: 14px; font-weight: 600; transition: background .15s, color .15s; }
+.app-shell .sidebar nav button:hover { background: #f1f5f6; color: #20313e; }
+.app-shell .sidebar nav button.active { background: #e8f3f0; color: #116557; box-shadow: none; }
+.app-shell .sidebar nav button.active::before { display: none; }
+.app-shell .workspace-chip { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px; box-shadow: none; }
+.app-shell .sidebar-profile { border-top: 1px solid var(--line); }
+.app-shell .topbar, .app-shell .topbar.overview-topbar { background: #fff; border-bottom: 1px solid var(--line); box-shadow: none; }
+.app-shell .topbar .breadcrumb, .app-shell .topbar-date { color: var(--muted); font-size: 13px; }
+.app-shell .page-heading h1,
+.app-shell .screen-title, .app-shell .screen-header h1,
+.app-shell .care-records-header h1, .app-shell .team-members-head h2,
+.app-shell .admin-reports-header h2 { font-family: 'Manrope', sans-serif; color: #20313e; font-size: clamp(24px, 2.3vw, 32px); font-weight: 700; line-height: 1.25; letter-spacing: -.8px; }
+.app-shell .page-heading p { color: var(--muted); font-size: 14px; line-height: 1.6; }
+.app-shell .panel, .app-shell .stat-card,
+.app-shell .care-summary-card, .app-shell .admin-report-section,
+.app-shell .patient-compact-card, .app-shell .compact-row {
+  background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--card-shadow);
+}
+.app-shell .stat-card { padding: 22px; }
+.app-shell .stat-top > span:not(.stat-icon) { color: #596c79; font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.app-shell .stat-number { font-family: 'Manrope', sans-serif; font-size: 34px; font-weight: 700; letter-spacing: -1px; color: #20313e; }
+.app-shell .stat-card > small { color: var(--muted); font-size: 12px; }
+.app-shell .stat-icon { border-radius: 9px; box-shadow: none; }
+.app-shell .section-head h2, .app-shell .section-head h3,
+.app-shell .care-panel-head h3 { font-family: 'Manrope', sans-serif; color: #20313e; font-size: 16px; font-weight: 700; letter-spacing: -.25px; }
+.app-shell .overview-primary .welcome-banner {
+  min-height: 190px; padding: 28px; border: 1px solid #d6e8e3; border-radius: 12px;
+  background: linear-gradient(110deg, #edf6f3, #f6faf9); box-shadow: none;
+}
+.app-shell .welcome-banner::before, .app-shell .welcome-banner::after { display: none; }
+.app-shell .overview-primary .welcome-banner h2 { font-family: 'Manrope', sans-serif; font-size: 27px; line-height: 1.3; letter-spacing: -.7px; color: #1b4942; }
+.app-shell .overview-primary .welcome-banner p { color: #4e6a65; font-size: 14px; line-height: 1.6; max-width: 480px; }
+.app-shell .button, .care-modal .button { min-height: 40px; border-radius: 8px; font-size: 13px; font-weight: 600; box-shadow: none; letter-spacing: 0; }
+.app-shell .button.primary, .care-modal .button.primary { background: #147568; border: 1px solid #147568; color: #fff; }
+.app-shell .button.primary:hover, .care-modal .button.primary:hover { background: #105d53; border-color: #105d53; }
+.app-shell .button.secondary, .care-modal .button.secondary { background: #fff; border: 1px solid #d5dfe5; color: #344d5b; }
+.app-shell .button.secondary:hover { background: #f5f8fa; }
+.app-shell .refined-table th, .app-shell table th { background: #f7f9fb; color: #627482; font-size: 11px; letter-spacing: .6px; font-weight: 700; text-transform: uppercase; border-bottom: 1px solid var(--line); }
+.app-shell table td { border-bottom-color: #edf1f4; color: #344956; font-size: 13px; }
+.app-shell table tbody tr:hover { background: #f8fbfa; }
+.app-shell .search-input, .app-shell select, .care-modal input:not([type='checkbox']):not([type='radio']):not([type='file']), .care-modal select, .care-modal textarea { background-color: #fff; border-color: #d5dfe5; border-radius: 8px; box-shadow: none; }
+.app-shell .empty-state h3 { font-family: 'Manrope', sans-serif; font-size: 17px; color: #344956; }
+.app-shell .empty-state p { color: var(--muted); font-size: 13px; line-height: 1.6; }
+.care-modal { background: #f8fafb; border: 1px solid #dce5e9; border-radius: 16px; }
+.care-modal .care-form-card { background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: none; }
+.care-modal h2, .care-modal h3 { font-family: 'Manrope', sans-serif; letter-spacing: -.3px; color: #20313e; }
+.care-modal label { color: #405663; font-size: 13px; }
+.care-modal .care-modal-actions { border-top: 1px solid var(--line); padding-top: 18px; }
+/* Sign-in shares the workspace's typography and control language. */
+.ms-login .ms-access { background: #f6f8fa; }
+.ms-login .ms-access::before, .ms-login .ms-access::after,
+.ms-login .ms-form-shell::before, .ms-login .ms-form-shell::after { display: none; }
+.ms-login .ms-form-shell { background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 12px 40px rgb(20 42 55 / 5%); }
+.ms-login .ms-form-shell h2, .ms-login:not(.ms-register) .ms-form-shell h2 { font-family: 'Manrope', sans-serif; font-size: clamp(25px, 2.4vw, 32px); letter-spacing: -.9px; line-height: 1.25; color: #20313e; }
+.ms-login .ms-form-intro { color: #617482; font-size: 14px; line-height: 1.6; }
+.ms-login .ms-form-eyebrow { color: #147568; letter-spacing: 1.8px; font-size: 10px; font-weight: 700; }
+.ms-login .login-portals button { border-radius: 8px; background: #fff; border: 1px solid #dce4e9; box-shadow: none; }
+.ms-login .login-portals button[aria-checked='true'] { background: #eaf5f2; border-color: #69a99b; color: #105d53; }
+.ms-login .ms-input-wrap { min-height: 48px; border-radius: 8px; background: #fff; border: 1px solid #d5dfe5; box-shadow: none; }
+.ms-login .ms-input-wrap:focus-within { border-color: #147568; box-shadow: 0 0 0 3px #14756818; }
+.ms-login .ms-sign-in { min-height: 48px; border-radius: 8px; background: #147568; box-shadow: none; font-weight: 600; }
+.ms-login .ms-sign-in:hover { background: #105d53; }
+.ms-login .physio-demo-access { border-radius: 8px; border: 1px solid var(--line); background: #f7f9fb; box-shadow: none; }
+.ms-login .physio-demo-access::before, .ms-login .physio-demo-access::after { display: none; }
+.ms-login .ms-access-footer { color: #617482; }
+@media (min-width: 1024px) {
+  .app-shell .sidebar { top: 0; bottom: 0; height: 100dvh; width: 248px; border-radius: 0; padding: 26px 16px 0; }
+  .app-shell .main-shell { margin-left: 248px; }
+  .app-shell .sidebar nav button { min-height: 44px; font-size: 14px; }
+  .app-shell .main-content { padding: 28px 32px; }
+  .app-shell .page-heading { margin-bottom: 24px; }
+  .app-shell .stats-grid { gap: 18px; }
+}
+@media (max-width: 1023px) {
+  .app-shell .main-content { padding: 22px 20px; }
+  .app-shell .overview-primary .welcome-banner { min-height: 240px; padding: 24px 24px 82px; }
+  .app-shell .overview-primary .welcome-banner button { left: 24px; bottom: 22px; }
+  .ms-login .ms-form-shell { padding: 30px; }
+}
+@media (max-width: 560px) {
+  .app-shell .main-content { padding: 18px 14px; }
+  .app-shell .stat-card { padding: 16px; }
+  .app-shell .stat-number { font-size: 28px; }
+  .app-shell .page-heading h1 { font-size: 26px; }
+  .ms-login .ms-form-shell { padding: 24px 20px; border-radius: 12px; }
+  .ms-login .ms-access { padding-inline: 16px; }
+  .ms-login .login-portals button { min-height: 48px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-shell *, .ms-login * { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+/* Override the legacy botanical canvas and oversized headings, which use !important. */
+.app-shell, .app-shell .main-shell, .app-shell .main-content {
+  background: #f4f6f8 !important;
+}
+.app-shell .topbar { background: #fff !important; }
+.app-shell .page-heading h1, .app-shell .screen-title-row h2, .app-shell .care-records-hero h2 {
+  font-family: 'Manrope', sans-serif !important;
+  font-size: clamp(25px, 2.3vw, 32px) !important;
+  font-weight: 700 !important;
+  line-height: 1.25 !important;
+  letter-spacing: -.8px !important;
+  color: #20313e !important;
+}
+.app-shell .page-heading p, .app-shell .screen-title-row p, .app-shell .care-records-hero p { font-size: 14px !important; line-height: 1.6 !important; color: #617482 !important; }
+.app-shell .empty h3 { font-family: 'Manrope', sans-serif; font-size: 17px; color: #344956; font-weight: 600; }
+.app-shell .empty p { font-size: 13px; color: #617482; line-height: 1.6; }
+.app-shell .welcome-banner button { background: #147568; border-radius: 8px; box-shadow: none; font-size: 13px; font-weight: 600; }
+.app-shell .button.primary { background: #147568 !important; box-shadow: none !important; }
+.app-shell .stat-sparkline { display: none; }
+@media (min-width:1024px) { .app-shell .main-content { padding: 28px 32px !important; } }
+@media (max-width:1023px) { .app-shell .main-content { padding: 22px 20px !important; } }
+@media (max-width:560px) { .app-shell .main-content { padding: 18px 14px !important; } }
+/* Preserve readable text widths after removing decorative mini charts. */
+.app-shell .stat-card > small { width: 100%; max-width: none; padding-right: 0; }
+.app-shell .empty h3, .app-shell .schedule-empty-state h3, .app-shell .activity-empty-state h3 {
+  font-family: 'Manrope', sans-serif !important; font-size: 17px !important; font-weight: 600 !important;
+}
+.care-modal h2, .care-modal .modal-head h2 {
+  font-family: 'Manrope', sans-serif !important; font-size: 26px !important; font-weight: 700 !important; line-height: 1.3 !important; letter-spacing: -.6px !important;
+}
+.care-modal .modal-head { background: #fff; border-bottom: 1px solid #e2e8ed; }
